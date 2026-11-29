@@ -63,12 +63,12 @@ CP="$(printf '%s;' "${LIBS[@]}")"
 
 find $W/core/src $W/shared/src $W/jassparser/src $W/jassparser/build/generated-src $W/fdfparser/src \
 	$W/fdfparser/build/generated-src shims/src launcher/src -name "*.java" \
-	| grep -v -E "/core/src/com/etheller/warsmash/viewer5/handlers/w3x/ui/(CampaignPlaythroughProbe|Human02PlaythroughProbe|HumanCampaignPlaythroughProbe|CampaignPersistenceProbe|MissionResumeProbe|MissionBattleProbe|MissionEconomyProbe|(FrozenThrone|HumanExpansion|NightElf|Orc|Rexxar|Undead)[A-Za-z0-9]*Probe|MovieAudioPlayback)\.java$" \
-	| grep -v -E "/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/sound/(CMIDISound|MidiSoundbankReader)\.java$" \
+	| grep -v -E "/core/src/com/etheller/warsmash/viewer5/handlers/w3x/ui/(CampaignPlaythroughProbe|Human02PlaythroughProbe|HumanCampaignPlaythroughProbe|CampaignPersistenceProbe|MissionResumeProbe|MissionBattleProbe|MissionEconomyProbe|(FrozenThrone|HumanExpansion|NightElf|Orc|Rexxar|Undead)[A-Za-z0-9]*Probe)\.java$" \
+	| grep -v -E "/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/sound/(MidiSequencePlayer|MidiSoundbankReader)\.java$" \
 	| grep -v -E "/core/src/com/etheller/warsmash/(viewer5/handlers/w3x/simulation/save/EngineBinaryDigest|util/FileSync)\.java$" \
 	> build/sources.txt
 # ^ PC-only OpenWCIII code, replaced by stand-ins in shims/src: the QA probes (Java 16 desktop audits),
-#   CMIDISound/MidiSoundbankReader (javax.sound.midi), MovieAudioPlayback (ffmpeg ProcessBuilder),
+#   MidiSequencePlayer/MidiSoundbankReader (javax.sound.midi; the console plays 1.30+'s rendered WAVs),
 #   EngineBinaryDigest (hashes the engine's class files) and FileSync (FileOutputStream.getFD().sync())
 "${JAVAC_W[@]}" -bootclasspath "$BOOT" -cp "${CP}build/classes-backend;build/switchgdx.jar" -d build/classes @build/sources.txt \
 	> build/javac-warsmash.log 2>&1 || { tail -40 build/javac-warsmash.log; exit 1; }
@@ -86,7 +86,7 @@ time "$J/java" -Xmx8g -Dfile.encoding=UTF-8 -Duser.language=en -Duser.country=US
 	--output build/gen --config config.json --main wsnx.warsmash.SwitchLauncher 2>&1 | tee build/transpile.log | tail -40
 # The headers backend/java's inline natives include, next to them (build/gen/src is on the object
 # library's include path; a per-file include directory would change flags.make, see CMakeLists.txt).
-cp -p backend/native/nx_audio.h backend/native/nxgl.h build/gen/src/
+cp -p backend/native/nx_audio.h backend/native/nx_movie.h backend/native/nxgl.h build/gen/src/
 echo "C++: $(find build/gen/src -name '*.cpp' | wc -l) files, $(du -sh build/gen/src | cut -f1)"
 # Unity build (unity.py): per-file names for the class metadata first, so the
 # comparison below sees the same text as last time.

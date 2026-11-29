@@ -538,19 +538,19 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 	// (update/render); volatile for cross-thread visibility.
 	private static final class MissionMovie {
 		// Java 8 form of a record (the console build cannot transpile records).
-		private final MoviePlayer.Session video;
-		private final MovieAudioPlayback audio;
+		private final MovieBackend.Video video;
+		private final MovieBackend.Audio audio;
 
-		private MissionMovie(final MoviePlayer.Session video, final MovieAudioPlayback audio) {
+		private MissionMovie(final MovieBackend.Video video, final MovieBackend.Audio audio) {
 			this.video = video;
 			this.audio = audio;
 		}
 
-		public MoviePlayer.Session video() {
+		public MovieBackend.Video video() {
 			return this.video;
 		}
 
-		public MovieAudioPlayback audio() {
+		public MovieBackend.Audio audio() {
 			return this.audio;
 		}
 
@@ -582,7 +582,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 	}
 	private volatile MissionMovie movieSession;
 	private Texture movieTexture;
-	private MoviePlayer.Session movieTextureSession;
+	private MovieBackend.Video movieTextureSession;
 	private Pixmap moviePixmap;
 	private final Matrix4 movieProjection = new Matrix4();
 	private final Matrix4 savedMovieProjection = new Matrix4();
@@ -2742,7 +2742,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 
 	private void renderMovie(final SpriteBatch batch) {
 		final MissionMovie movie = this.movieSession;
-		final MoviePlayer.Session session = movie == null ? null : movie.video();
+		final MovieBackend.Video session = movie == null ? null : movie.video();
 		if ((this.movieTexture == null) || (session == null)) {
 			return;
 		}
@@ -7207,48 +7207,21 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		if ((moviePath == null) || moviePath.isEmpty()) {
 			return;
 		}
-		final String ffmpeg = MoviePlayer.findFfmpeg();
-		if (ffmpeg == null) {
-			System.out.println("PlayCinematic: no ffmpeg on PATH; showing timed overlay instead of " + moviePath
-					+ " (install ffmpeg or set -Dwarsmash.ffmpeg= for real movie playback)");
+		// warsmash-nx: MovieBackend picks the decoder (ffmpeg on the PC, in-process on the console) and
+		// finds the separate soundtrack of 1.30+ data
+		final MovieBackend.Movie opened;
+		try {
+			opened = MovieBackend.open(this.dataSource, moviePath);
+		}
+		catch (final IOException e) {
+			System.out.println("PlayCinematic: " + e.getMessage() + "; showing the timed overlay instead");
 			return;
 		}
-		java.io.File movieFile = null;
-		for (final String candidate : MoviePlayer.candidatePaths(moviePath)) {
-			try {
-				if (this.dataSource.has(candidate)) {
-					final java.io.File resolved = this.dataSource.getFile(candidate);
-					if (resolved != null) {
-						movieFile = resolved;
-						break;
-					}
-				}
-			}
-			catch (final IOException e) {
-				// try the next candidate
-			}
-		}
-		if (movieFile == null) {
-			System.out.println("PlayCinematic: movie not found in data sources: " + moviePath);
-			return;
-		}
-		final String probe = MoviePlayer.probeOutput(ffmpeg, movieFile);
-		final double duration = MoviePlayer.parseDurationSeconds(probe);
-		final double fps = MoviePlayer.parseFps(probe);
-		final int[] size = MoviePlayer.parseVideoSize(probe);
-		if ((duration <= 0) || (fps <= 0) || (size == null)) {
-			System.err.println("PlayCinematic: could not probe video stream in " + movieFile);
-			return;
-		}
-		final MoviePlayer.Session session = MoviePlayer.Session.start(ffmpeg, movieFile, size[0], size[1], fps,
-				duration);
-		if (session == null) {
-			return;
-		}
+		final MovieBackend.Video session = opened.video;
+		final java.io.File movieFile = opened.file;
 		this.movieClock = 0f;
 		this.movieNextFrameTime = 0f;
-		final MovieAudioPlayback audio = MoviePlayer.hasAudioStream(probe) ? new MovieAudioPlayback(ffmpeg, movieFile) : null;
-		this.movieSession = new MissionMovie(session, audio);
+		this.movieSession = new MissionMovie(session, opened.audio);
 		setCinematicAudio(true);
 		if (this.cinematicSpeakerText != null) {
 			this.rootFrame.setText(this.cinematicSpeakerText, "");
@@ -7256,8 +7229,9 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		if (this.cinematicDialogueText != null) {
 			this.rootFrame.setText(this.cinematicDialogueText, "");
 		}
-		System.out.println("PlayCinematic: playing " + movieFile.getName() + " (" + size[0] + "x" + size[1] + ", "
-				+ fps + " fps, " + duration + "s)");
+		System.out.println("PlayCinematic: playing " + movieFile.getName() + " (" + session.getWidth() + "x"
+				+ session.getHeight() + ", " + session.getFps() + " fps, " + session.getDurationSeconds() + "s"
+				+ (opened.audio != null ? ", with sound" : ", silent") + ")");
 	}
 
 	@Override
@@ -7344,7 +7318,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		// Snapshot: playCinematic on the JASS thread may replace the session
 		// concurrently; operating on a local keeps teardown race-free.
 		final MissionMovie movie = this.movieSession;
-		final MoviePlayer.Session session = movie == null ? null : movie.video();
+		final MovieBackend.Video session = movie == null ? null : movie.video();
 		if (this.movieTexture != null && this.movieTextureSession != session) {
 			// a previous session's texture orphaned by a non-GL-thread restart
 			this.movieTexture.dispose();

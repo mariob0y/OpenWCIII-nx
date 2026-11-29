@@ -8,7 +8,7 @@ import java.nio.ByteOrder;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.audio.AudioDevice;
 
-final class MovieAudioPlayback {
+final class MovieAudioPlayback implements MovieBackend.Audio {
 	private static final int SAMPLE_RATE = 44_100;
 	private static final int CHANNELS = 2;
 	private final String decoder;
@@ -23,7 +23,8 @@ final class MovieAudioPlayback {
 		this.file = file;
 	}
 
-	synchronized void start() {
+	@Override
+	public synchronized void start() {
 		if (this.stopped || this.thread != null) return;
 		this.thread = new Thread(this::play, "movie-audio");
 		this.thread.setDaemon(true);
@@ -44,9 +45,9 @@ final class MovieAudioPlayback {
 			final byte[] bytes = new byte[4096];
 			final short[] samples = new short[bytes.length / 2];
 			final ByteBuffer pcm = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
-			try (var input = decoderProcess.getInputStream()) {
+			try (java.io.InputStream input = decoderProcess.getInputStream()) {
 				while (!this.stopped) {
-					final int read = input.readNBytes(bytes, 0, bytes.length);
+					final int read = readFully(input, bytes);
 					if (read < CHANNELS * 2 || this.stopped) break;
 					final int sampleCount = (read / (CHANNELS * 2)) * CHANNELS;
 					pcm.clear();
@@ -66,7 +67,8 @@ final class MovieAudioPlayback {
 		}
 	}
 
-	void stop() {
+	@Override
+	public void stop() {
 		final Thread worker;
 		final Process active;
 		synchronized (this) {
@@ -86,7 +88,21 @@ final class MovieAudioPlayback {
 		}
 	}
 
-	float getSubmittedSeconds() {
+	@Override
+	public float getSubmittedSeconds() {
 		return this.submittedSamples / (float) (SAMPLE_RATE * CHANNELS);
+	}
+
+	/** Fills the buffer unless the stream ends first (InputStream.readNBytes is Java 9). */
+	private static int readFully(final java.io.InputStream input, final byte[] buffer) throws IOException {
+		int total = 0;
+		while (total < buffer.length) {
+			final int read = input.read(buffer, total, buffer.length - total);
+			if (read < 0) {
+				break;
+			}
+			total += read;
+		}
+		return total;
 	}
 }

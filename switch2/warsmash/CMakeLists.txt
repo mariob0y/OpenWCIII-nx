@@ -56,7 +56,8 @@ target_include_directories(warsmash_gen PRIVATE "${GEN}" "${TP}/prefix-switch2/i
 target_compile_definitions(warsmash_gen PRIVATE ASMJIT_STATIC ASMJIT_NO_JIT)
 target_compile_options(warsmash_gen PRIVATE -O2 -fwrapv -ffp-contract=off -Wno-volatile -Wno-return-type -Wno-attributes)
 add_executable(warsmash $<TARGET_OBJECTS:warsmash_gen>
-    "${NATIVE}/nx_switchgdx.cpp" "${NATIVE}/nx_audio.cpp" "${NATIVE}/nxgl.c" "${NATIVE}/nx_threads.cpp"
+    "${NATIVE}/nx_switchgdx.cpp" "${NATIVE}/nx_audio.cpp" "${NATIVE}/nx_movie.cpp" "${NATIVE}/nxgl.c"
+    "${NATIVE}/nx_threads.cpp"
     "${SGDX_RES}/switchgdx/FreeType_native.cpp" "${SGDX_RES}/switchgdx/gdx2d.c"
     "${SGDX_RES}/switchgdx/etc1_utils.cpp" "${SGDX_RES}/switchgdx/Platform.cpp")
 set_target_properties(warsmash PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
@@ -66,6 +67,8 @@ target_compile_options(warsmash PRIVATE -O2 -fwrapv -ffp-contract=off -Wno-volat
 # EGL as probe A (the Switch 2 portlibs); FreeType (+ HarfBuzz, PNG, bzip2, zlib) and mpg123 from
 # the Switch 1 portlibs (plain AArch64 code; probe B linked their zlib); FreeType and HarfBuzz need
 # each other, hence the group.
+# Movies (backend/native/nx_movie.cpp): switch-ffmpeg's libavcodec + libswscale (+ libavutil,
+# libswresample, dav1d), Switch 1 portlibs too; no libavformat (it would link the network protocols).
 target_link_libraries(warsmash PRIVATE
     "${DEVKITPRO}/portlibs/switch2/lib/libEGL.a"
     "${TP}/prefix-switch2/lib/libffi.a"
@@ -74,6 +77,9 @@ target_link_libraries(warsmash PRIVATE
     -Wl,--start-group
     "${SWITCH1_PORTLIBS}/lib/libfreetype.a" "${SWITCH1_PORTLIBS}/lib/libharfbuzz.a"
     "${SWITCH1_PORTLIBS}/lib/libpng16.a" "${SWITCH1_PORTLIBS}/lib/libbz2.a" "${SWITCH1_PORTLIBS}/lib/libz.a"
+    "${SWITCH1_PORTLIBS}/lib/libavcodec.a" "${SWITCH1_PORTLIBS}/lib/libswscale.a"
+    "${SWITCH1_PORTLIBS}/lib/libswresample.a" "${SWITCH1_PORTLIBS}/lib/libavutil.a"
+    "${SWITCH1_PORTLIBS}/lib/libdav1d.a"
     -Wl,--end-group)
 # Default-core threads (the GL driver's) start on a core of their own, not the game thread's
 # (backend/native/nx_threads.cpp's __wrap_threadCreate, as Torchlight's platform_profiler.cpp).

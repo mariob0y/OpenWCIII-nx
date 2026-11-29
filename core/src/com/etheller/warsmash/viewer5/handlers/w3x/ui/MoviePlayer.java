@@ -90,6 +90,23 @@ public final class MoviePlayer {
 		return candidates;
 	}
 
+	/**
+	 * warsmash-nx: where 1.30+ (CASC) data keeps a movie's soundtrack, for the movie file's name: its AVI
+	 * is silent and the sound is an MP3 in the locale's Movies\audio folder (IntroX.avi ->
+	 * Movies\audio\IntroX.mp3).
+	 */
+	public static List<String> soundtrackPaths(final String movieFileName) {
+		final List<String> candidates = new ArrayList<>();
+		if ((movieFileName == null) || movieFileName.isEmpty()) {
+			return candidates;
+		}
+		final int dot = movieFileName.lastIndexOf('.');
+		final String base = dot >= 0 ? movieFileName.substring(0, dot) : movieFileName;
+		addIfMissing(candidates, "Movies\\audio\\" + base + ".mp3");
+		addIfMissing(candidates, "Movies\\audio\\" + base + ".wav");
+		return candidates;
+	}
+
 	private static void addIfMissing(final List<String> candidates, final String candidate) {
 		if (!candidates.contains(candidate)) {
 			candidates.add(candidate);
@@ -244,7 +261,7 @@ public final class MoviePlayer {
 	 * A running rawvideo decode. Frames are RGB888 top-row-first byte arrays;
 	 * the caller uploads whichever frame is due and drops the rest.
 	 */
-	public static final class Session {
+	public static final class Session implements MovieBackend.Video {
 		private static final int QUEUE_CAPACITY = 16;
 
 		private final Process process;
@@ -332,30 +349,37 @@ public final class MoviePlayer {
 		}
 
 		/** Returns the oldest queued frame, or null when none is available. */
+		@Override
 		public byte[] pollFrame() {
 			return this.frames.poll();
 		}
 
+		@Override
 		public boolean isFinished() {
 			return this.finished && this.frames.isEmpty();
 		}
 
+		@Override
 		public int getWidth() {
 			return this.width;
 		}
 
+		@Override
 		public int getHeight() {
 			return this.height;
 		}
 
+		@Override
 		public double getFps() {
 			return this.fps;
 		}
 
+		@Override
 		public double getDurationSeconds() {
 			return this.durationSeconds;
 		}
 
+		@Override
 		public void stop() {
 			this.readerThread.interrupt();
 			this.process.destroy();

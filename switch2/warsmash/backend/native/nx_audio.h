@@ -58,4 +58,13 @@ void musicSetPosition(float seconds);
 /// 2: stopped, or another music took its place.
 int musicPoll(Music *music);
 
+/// A movie's soundtrack: a second stream beside the music (a Music from musicLoad, played once), so a
+/// movie does not take the music's place. trackSeconds is how much of it has been mixed, the clock
+/// the movie's pictures follow.
+void trackPlay(Music *music);
+void trackStop(Music *music); // only if it is the current track
+void trackSetVolume(float volume);
+double trackSeconds(Music *music); // -1 when it is not the current track
+bool trackEnded(Music *music);
+
 } // namespace nxaudio

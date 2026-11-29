@@ -63,6 +63,11 @@ struct State {
     Music *music = nullptr;
     bool musicPlaying = false, musicPaused = false, musicLoop = false, musicEnded = false;
     float musicVolume = 1;
+    // the movie soundtrack (trackPlay)
+    Music *track = nullptr;
+    bool trackPlaying = false, trackEnded = false;
+    float trackVolume = 1;
+    uint64_t trackMixed = 0; // output frames
     // device
     bool open = false, running = false;
     int rate = 48000;
@@ -270,16 +275,14 @@ bool streamFrame(Stream &s, int16_t out[2], bool loop) {
     return false;
 }
 
-/// Mixes the music into acc; false when it ended (not looping).
-bool mixMusic(State &st, int32_t *acc, size_t frames) {
-    Music *m = st.music;
+/// Mixes a Music's stream into acc; false when it ended (not looping).
+bool mixStream(State &st, Music *m, bool loop, float g, int32_t *acc, size_t frames) {
     auto &s = *(Stream *) m;
-    const float g = st.musicVolume;
     if (s.sample) {
         Voice v;
         v.sample = s.sample;
         v.position = s.frac;
-        v.loop = st.musicLoop;
+        v.loop = loop;
         v.volume = g;
         bool more = mixVoice(v, acc, frames, st.rate);
         s.frac = v.position;
@@ -287,10 +290,10 @@ bool mixMusic(State &st, int32_t *acc, size_t frames) {
     }
     const double step = (double) s.rate / st.rate;
     if (!s.primed) {
-        if (!streamFrame(s, s.last, st.musicLoop) || !streamFrame(s, s.next, st.musicLoop))
+        if (!streamFrame(s, s.last, loop) || !streamFrame(s, s.next, loop))
             return false;
         s.primed = true;
-        nx_event("audio: mixer decoded the music's first frames");
+        nx_event("audio: mixer decoded a stream's first frames");
     }
     for (size_t f = 0; f < frames; f++) {
         float t = (float) s.frac;
@@ -301,11 +304,16 @@ bool mixMusic(State &st, int32_t *acc, size_t frames) {
             s.frac -= 1;
             s.last[0] = s.next[0];
             s.last[1] = s.next[1];
-            if (!streamFrame(s, s.next, st.musicLoop))
+            if (!streamFrame(s, s.next, loop))
                 return false;
         }
     }
     return true;
+}
+
+/// Mixes the music into acc; false when it ended (not looping).
+bool mixMusic(State &st, int32_t *acc, size_t frames) {
+    return mixStream(st, st.music, st.musicLoop, st.musicVolume, acc, frames);
 }
 
 bool submit(State &st, const int16_t *block) {
@@ -345,6 +353,14 @@ void mixerThread(void *) {
             if (st.music && st.musicPlaying && !st.musicPaused && !mixMusic(st, acc, kBlockFrames)) {
                 st.musicPlaying = false;
                 st.musicEnded = true;
+            }
+            if (st.track && st.trackPlaying) {
+                if (mixStream(st, st.track, false, st.trackVolume, acc, kBlockFrames)) {
+                    st.trackMixed += kBlockFrames;
+                } else {
+                    st.trackPlaying = false;
+                    st.trackEnded = true;
+                }
             }
         }
         for (size_t k = 0; k < kBlockFrames * 2; k++)
@@ -545,6 +561,10 @@ void musicRelease(Music *music) {
             st.music = nullptr;
             st.musicPlaying = false;
         }
+        if (st.track == music) {
+            st.track = nullptr;
+            st.trackPlaying = false;
+        }
     }
     auto s = (Stream *) music;
     if (s->mh) {
@@ -631,6 +651,46 @@ void musicSetPosition(float seconds) {
         s.frac = 0;
         mpg123_seek(s.mh, (off_t) (std::max(0.0f, seconds) * s.rate), SEEK_SET);
     }
+}
+
+void trackPlay(Music *music) {
+    nx_event(music ? "audio: movie soundtrack play" : "audio: movie soundtrack stop");
+    State &st = state();
+    std::lock_guard<std::mutex> guard(st.lock);
+    st.track = music;
+    if (music)
+        rewind(*(Stream *) music);
+    st.trackPlaying = music != nullptr;
+    st.trackEnded = false;
+    st.trackMixed = 0;
+}
+
+void trackStop(Music *music) {
+    State &st = state();
+    std::lock_guard<std::mutex> guard(st.lock);
+    if (st.track == music) {
+        st.track = nullptr;
+        st.trackPlaying = false;
+    }
+}
+
+void trackSetVolume(float volume) {
+    std::lock_guard<std::mutex> guard(state().lock);
+    state().trackVolume = std::clamp(volume, 0.0f, 1.0f);
+}
+
+double trackSeconds(Music *music) {
+    State &st = state();
+    std::lock_guard<std::mutex> guard(st.lock);
+    if (!music || st.track != music)
+        return -1;
+    return (double) st.trackMixed / st.rate;
+}
+
+bool trackEnded(Music *music) {
+    State &st = state();
+    std::lock_guard<std::mutex> guard(st.lock);
+    return music && st.track == music && st.trackEnded;
 }
 
 } // namespace nxaudio

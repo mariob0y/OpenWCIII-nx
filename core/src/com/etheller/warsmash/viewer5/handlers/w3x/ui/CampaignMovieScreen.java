@@ -1,6 +1,5 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
-import java.io.File;
 import java.io.IOException;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
@@ -19,8 +18,8 @@ import com.etheller.warsmash.datasources.DataSource;
 public final class CampaignMovieScreen extends ScreenAdapter {
     private final WarsmashGdxMultiScreenGame game;
     private final Screen returnScreen;
-    private final MoviePlayer.Session session;
-    private final MovieAudioPlayback audio;
+    private final MovieBackend.Video session;
+    private final MovieBackend.Audio audio;
     private final Matrix4 projection = new Matrix4();
     private SpriteBatch batch;
     private Pixmap pixels;
@@ -32,28 +31,12 @@ public final class CampaignMovieScreen extends ScreenAdapter {
 
     public static CampaignMovieScreen open(WarsmashGdxMultiScreenGame game, DataSource source, String path)
             throws IOException {
-        File file = null;
-        for (String candidate : MoviePlayer.candidatePaths(path)) {
-            if (source.has(candidate)) {
-                file = source.getFile(candidate);
-                if (file != null) break;
-            }
-        }
-        if (file == null) throw new IOException("The cinematic file is missing: " + path);
-        final String decoder = MoviePlayer.findFfmpeg();
-        if (decoder == null) throw new IOException("Cinematic playback requires FFmpeg. Configure WARSMASH_FFMPEG and restart the game.");
-        final String probe = MoviePlayer.probeOutput(decoder, file);
-        final int[] size = MoviePlayer.parseVideoSize(probe);
-        final double fps = MoviePlayer.parseFps(probe);
-        final double duration = MoviePlayer.parseDurationSeconds(probe);
-        if (size == null || fps <= 0 || duration <= 0) throw new IOException("The cinematic could not be decoded: " + path);
-        final MoviePlayer.Session session = MoviePlayer.Session.start(decoder, file, size[0], size[1], fps, duration);
-        if (session == null) throw new IOException("The cinematic could not be started: " + path);
-        final MovieAudioPlayback audio = MoviePlayer.hasAudioStream(probe) ? new MovieAudioPlayback(decoder, file) : null;
-        return new CampaignMovieScreen(game, session, audio);
+        // warsmash-nx: the decoder is the platform's (MovieBackend); 1.30+ soundtracks are found beside the movie
+        final MovieBackend.Movie movie = MovieBackend.open(source, path);
+        return new CampaignMovieScreen(game, movie.video, movie.audio);
     }
 
-    private CampaignMovieScreen(WarsmashGdxMultiScreenGame game, MoviePlayer.Session session, MovieAudioPlayback audio) {
+    private CampaignMovieScreen(WarsmashGdxMultiScreenGame game, MovieBackend.Video session, MovieBackend.Audio audio) {
         this.game = game;
         this.returnScreen = game.getScreen();
         this.session = session;
@@ -67,7 +50,8 @@ public final class CampaignMovieScreen extends ScreenAdapter {
         texture.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
         Gdx.input.setInputProcessor(new InputAdapter() {
             @Override public boolean keyDown(int key) {
-                if (key == Input.Keys.ESCAPE) finish();
+                // warsmash-nx: a game pad's B and + skip too (the console has no Escape key)
+                if (key == Input.Keys.ESCAPE || key == Input.Keys.BUTTON_B || key == Input.Keys.BUTTON_START) finish();
                 return true;
             }
         });

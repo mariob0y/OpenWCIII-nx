@@ -27,6 +27,7 @@ public class SwitchLauncher {
 		System.out.println("Warsmash engine is starting (Switch 2)...");
 		NxExtensions.install();
 		NxFolderLister.install();
+		NxMovieBackend.install();
 		NxProfiler.start(Thread.currentThread()); // where the game thread spends its time, every 30 s
 		final DataTable warsmashIni = loadWarsmashIni(ROOT + "warsmash.ini");
 		final Element emulatorConstants = warsmashIni.get("Emulator");
