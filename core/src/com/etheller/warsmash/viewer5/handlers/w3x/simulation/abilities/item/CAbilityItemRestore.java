@@ -54,6 +54,7 @@ public final class CAbilityItemRestore extends CAbilityNoTargetSpellBase {
 
 	@Override
 	public void setItemAbility(final CItem item, final int slot) {
+		super.setItemAbility(item, slot); // warsmash-nx: the item's cooldown group (getCooldownId)
 		this.powerup = item != null && item.getItemType().isUseAutomaticallyWhenAcquired();
 	}
 

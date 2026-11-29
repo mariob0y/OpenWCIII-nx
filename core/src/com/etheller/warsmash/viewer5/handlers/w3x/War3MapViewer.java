@@ -1138,6 +1138,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		}
 		else {
 			createDoodad(row, doodadVariation, location, facingRadians, scale);
+			this.doodads.get(this.doodads.size() - 1).setTypeId(doodadId);
 		}
 	}
 
@@ -1658,11 +1659,20 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		final ModelInstance instance = item.instance;
 		if (instance instanceof MdxComplexInstance) {
 			final MdxComplexInstance mdxComplexInstance = (MdxComplexInstance) instance;
-			if ((mdxComplexInstance.sequence == -1) || (mdxComplexInstance.sequenceEnded
+			final int fixed = item.getFixedSequence();
+			if (fixed >= 0) {
+				// warsmash-nx: a sequence a trigger picked by name (SetDoodadAnimation): loops if it loops
+				if ((mdxComplexInstance.sequence == -1) || (mdxComplexInstance.sequenceEnded
+						&& (((MdxModel) mdxComplexInstance.model).sequences.get(fixed).getFlags() == 0))) {
+					mdxComplexInstance.setSequence(fixed);
+				}
+			}
+			else if ((mdxComplexInstance.sequence == -1) || (mdxComplexInstance.sequenceEnded
 					&& ((item.getAnimation() != AnimationTokens.PrimaryTag.DEATH)
 							|| (((MdxModel) mdxComplexInstance.model).sequences.get(mdxComplexInstance.sequence)
 									.getFlags() == 0)))) {
-				SequenceUtils.randomSequence(mdxComplexInstance, item.getAnimation(), SequenceUtils.EMPTY, true);
+				SequenceUtils.randomSequence(mdxComplexInstance, item.getAnimation(), item.getAnimationSecondary(),
+						true);
 
 			}
 		}

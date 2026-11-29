@@ -16,6 +16,7 @@ final class MovieAudioPlayback implements MovieBackend.Audio {
 	private volatile boolean stopped;
 	private volatile Process process;
 	private volatile long submittedSamples;
+	private volatile long queuedSamples;
 	private Thread thread;
 
 	MovieAudioPlayback(final String decoder, final File file) {
@@ -41,6 +42,8 @@ final class MovieAudioPlayback implements MovieBackend.Audio {
 			this.process = decoderProcess;
 			if (this.stopped) return;
 			device = Gdx.audio.newAudioDevice(SAMPLE_RATE, false);
+			// what the device still holds is not heard yet (OpenALAudioDevice reports it in milliseconds)
+			this.queuedSamples = (long) (Math.max(0, device.getLatency()) / 1000.0 * SAMPLE_RATE * CHANNELS);
 			device.setVolume(OptionsSettingsStore.get().getEffectiveSoundVolume() / 100f);
 			final byte[] bytes = new byte[4096];
 			final short[] samples = new short[bytes.length / 2];
@@ -90,7 +93,8 @@ final class MovieAudioPlayback implements MovieBackend.Audio {
 
 	@Override
 	public float getSubmittedSeconds() {
-		return this.submittedSamples / (float) (SAMPLE_RATE * CHANNELS);
+		// warsmash-nx: the position heard, not written (the movie clock follows it)
+		return Math.max(0, this.submittedSamples - this.queuedSamples) / (float) (SAMPLE_RATE * CHANNELS);
 	}
 
 	/** Fills the buffer unless the stream ends first (InputStream.readNBytes is Java 9). */

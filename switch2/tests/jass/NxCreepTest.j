@@ -183,6 +183,8 @@ function nxc_p3 takes nothing returns nothing
     call nxc_caster(5, 1, 'Ablo', 300, 200)
     call nxc_caster(1, 0, 'Asps', -200, 0)
     call nxc_caster(2, 0, 'Advm', -200, 200)
+    // Anti-magic Shell requires Banshee Adept Training (Ruba) in the data; OpenWCIII checks it
+    call SetPlayerTechResearched(Player(0), 'Ruba', 1)
     call nxc_caster(3, 0, 'Aams', -200, -200)
     call nxc_caster(4, 0, 'AUfu', -200, -400)
     call nxc_make(10, 1, 'hfoo', 150, 0)
@@ -217,7 +219,8 @@ function nxc_p4kill takes nothing returns nothing
     call NxLog("NXTEST sapper: grunts " + nxc_dist(nxc_u[1], nxc_u[2]) + " and " + nxc_dist(nxc_u[1], nxc_u[3]) + " away, lives before " + nxc_life(nxc_u[2]) + " " + nxc_life(nxc_u[3]))
     call KillUnit(nxc_u[0])
     call KillUnit(nxc_u[1])
-    call nxc_p4sapper()
+    // Adda's blast comes Dur (0.3 s) after the death
+    call TimerStart(CreateTimer(), 0.5, false, function nxc_p4sapper)
     call KillUnit(nxc_u[4])
 endfunction
 
@@ -313,6 +316,8 @@ function nxc_p6 takes nothing returns nothing
     call UnitAddAbility(nxc_u[0], 'ANca')
     call nxc_make(1, 0, 'nskf', -100, -500)
     call UnitAddAbility(nxc_u[1], 'AHfa')
+    // autocast is off for a player's units, as in WC3
+    call IssueImmediateOrder(nxc_u[1], "flamingarrows")
     call SetUnitState(nxc_u[1], UNIT_STATE_MAX_MANA, 300)
     call SetUnitState(nxc_u[1], UNIT_STATE_MANA, 300)
     call nxc_caster(2, 0, 'ANpa', -400, 400)
@@ -398,10 +403,13 @@ function nxc_p7 takes nothing returns nothing
     call nxc_make(2, 0, 'hmtt', 300, 400)
     call nxc_make(3, 0, 'hmtm', -700, -500)
     call nxc_make(4, 0, 'ogru', -200, 200)
+    // every unit with creep Devour also carries the Devour Cargo hold (Advc), which OpenWCIII requires
+    call UnitAddAbility(nxc_u[4], 'Advc')
     call UnitAddAbility(nxc_u[4], 'ACdv')
     call nxc_caster(5, 0, 'ACad', -500, 400)
     call nxc_make(6, 0, 'nskf', 500, -300)
     call UnitAddAbility(nxc_u[6], 'ANba')
+    call IssueImmediateOrder(nxc_u[6], "blackarrowon")
     call SetUnitState(nxc_u[6], UNIT_STATE_MAX_MANA, 300)
     call SetUnitState(nxc_u[6], UNIT_STATE_MANA, 300)
     call nxc_make(10, 1, 'nhar', 50, -200)

@@ -238,7 +238,16 @@ public final class MissionCheckpoint {
 		case MissionReplayLog.DESELECT: this.simulation.getPlayer(entry.a).fireUnitDeselectedEvents(this.simulation.getUnit(entry.b)); break;
 		case MissionReplayLog.CHAT: this.simulation.getPlayer(entry.a).fireChatEvent(this.simulation.getGlobalScope(), entry.text); break;
 		case MissionReplayLog.PAUSE: this.simulation.setGamePaused(entry.queue); break;
-		case MissionReplayLog.SCRIPT: runScript(entry.text); break;
+		case MissionReplayLog.SCRIPT:
+			// warsmash-nx: NX_DEBUG test steps (PC tests only) are logged as SCRIPT entries with this prefix
+			if (entry.text.startsWith(com.etheller.warsmash.parsers.jass.NxCampaignNatives.DEBUG_REPLAY_PREFIX)) {
+				com.etheller.warsmash.parsers.jass.NxCampaignNatives.replayDebugAction(this.simulation, entry.text
+						.substring(com.etheller.warsmash.parsers.jass.NxCampaignNatives.DEBUG_REPLAY_PREFIX.length()));
+			}
+			else {
+				runScript(entry.text);
+			}
+			break;
 		case MissionReplayLog.GAME_EVENT:
 			final JassGameEventsWar3 event = JassGameEventsWar3.values()[entry.a];
 			if (event == JassGameEventsWar3.EVENT_GAME_LOADED) fireLoadEvent(entry.b != 0);

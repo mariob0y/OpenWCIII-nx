@@ -653,6 +653,7 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 						.writeBytes(bytes, false);
 			}
 			else {
+				com.etheller.warsmash.parsers.jass.NxCampaignNatives.flipRows(pixmap);
 				com.badlogic.gdx.graphics.PixmapIO.writePNG(Gdx.files.local(shot), pixmap);
 			}
 			pixmap.dispose();

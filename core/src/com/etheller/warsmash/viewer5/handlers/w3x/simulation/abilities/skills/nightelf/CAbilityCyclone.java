@@ -41,7 +41,9 @@ public final class CAbilityCyclone extends CAbilityTargetSpellBase {
 
 	@Override
 	public void populateData(final GameObject definition, final int level) {
-		this.requirements = CUnitData.parseRequirements(definition.getFieldAsList("Requires"),
+		// warsmash-nx: creep / item copies (ACcy, ACdm, AIcm, ...) have checkDep 0 and need no research
+		this.requirements = definition.getFieldAsInteger("checkDep", 0) == 0 ? JavaCompat.listOf()
+				: CUnitData.parseRequirements(definition.getFieldAsList("Requires"),
 				definition.getFieldAsList("Requiresamount"));
 		final String authoredBuff = definition.getField(AbilityFields.BUFF + level);
 		this.buffId = authoredBuff.length() == 4 ? War3ID.fromString(authoredBuff) : DEFAULT_BUFF;

@@ -20,6 +20,11 @@ globals
     real nxj_x = 0
     real nxj_y = 0
     integer nxj_n = 0
+    unit nxj_bait = null
+    integer nxj_towerHits = 0
+    integer nxj_towerHitsA = 0
+    integer nxj_towerHitsB = 0
+    integer nxj_otherHits = 0
 endglobals
 
 function nxj_b2s takes boolean b returns string
@@ -103,7 +108,10 @@ endfunction
 function nxj_summons takes nothing returns nothing
     local integer s
     call NxLog("NXTEST ivory tower: player 0 scout towers " + I2S(nxj_count(Player(0), 'hwtw')) + " (expect 1)")
-    call NxLog("NXTEST horn of the clouds: tower buff Bclf " + I2S(GetUnitAbilityLevel(nxj_tower, 'Bclf')))
+    // OpenWCIII's Cloud of Fog disarms the buildings in the cloud without putting Bclf on them: count the tower's hits
+    // on a footman beside it, before the Horn and in the last 2 s (the caster had 3 s to walk up and start)
+    call NxLog("NXTEST horn of the clouds: tower hits on the bait before the horn " + I2S(nxj_towerHitsA) + " (expect > 0), in the last 2 s " + I2S(nxj_towerHits - nxj_towerHitsB) + " (expect 0), all " + I2S(nxj_towerHits) + ", other hits " + I2S(nxj_otherHits) + ", bait life " + nxj_life(nxj_bait) + ", caster order " + OrderId2String(GetUnitCurrentOrder(nxj_a)) + " " + I2S(nxj_dist(nxj_a, nxj_tower)) + " from the tower, Bclf " + I2S(GetUnitAbilityLevel(nxj_tower, 'Bclf')))
+    call RemoveUnit(nxj_bait)
     call NxLog("NXTEST sanctuary: grunt to great hall " + I2S(nxj_dist(nxj_grunt, nxj_hall)) + " buff BNsa " + I2S(GetUnitAbilityLevel(nxj_grunt, 'BNsa')) + " life " + nxj_life(nxj_grunt))
     // a hostile hero summons with the Scepter of the Sea
     set s = nxj_give(nxj_e, 'rots')
@@ -111,13 +119,72 @@ function nxj_summons takes nothing returns nothing
     call TimerStart(CreateTimer(), 2.0, false, function nxj_control)
 endfunction
 
+function nxj_hornMark takes nothing returns nothing
+    set nxj_towerHitsB = nxj_towerHits
+endfunction
+
 function nxj_fog takes nothing returns nothing
     local integer s
+    set nxj_towerHitsA = nxj_towerHits
+    call TimerStart(CreateTimer(), 3.0, false, function nxj_hornMark)
     call NxLog("NXTEST unholy legion: player 0 footmen " + I2S(nxj_count(Player(0), 'hfoo')) + " (expect 4 more: the three footmen and the rune creep)")
+    // the caster stands near the tower, so the cloud is up within the 3 s before the last window
+    call SetUnitPosition(nxj_a, GetUnitX(nxj_tower) - 400, GetUnitY(nxj_tower))
     set s = nxj_give(nxj_a, 'sfog')
     call NxLog("NXTEST order horn of the clouds: " + nxj_b2s(IssuePointOrderById(nxj_a, 852008 + s, GetUnitX(nxj_tower), GetUnitY(nxj_tower))))
     // the hero walks into cast range of the tower first
     call TimerStart(CreateTimer(), 5.0, false, function nxj_summons)
+endfunction
+
+function nxj_baitHit takes nothing returns nothing
+    if GetEventDamageSource() == nxj_tower then
+        set nxj_towerHits = nxj_towerHits + 1
+    else
+        set nxj_otherHits = nxj_otherHits + 1
+    endif
+endfunction
+
+function nxj_towerOrder takes nothing returns nothing
+    call NxLog("NXTEST tower attack order on the bait: " + nxj_b2s(IssueTargetOrder(nxj_tower, "attack", nxj_bait)))
+endfunction
+
+function nxj_watchBait takes nothing returns nothing
+    local trigger t = CreateTrigger()
+    call TriggerRegisterUnitEvent(t, nxj_bait, EVENT_UNIT_DAMAGED)
+    call TriggerAddAction(t, function nxj_baitHit)
+endfunction
+
+function nxj_buildable takes real x, real y returns boolean
+    return not IsTerrainPathable(x, y, PATHING_TYPE_BUILDABILITY) and not IsTerrainPathable(x - 64, y - 64, PATHING_TYPE_BUILDABILITY) and not IsTerrainPathable(x + 64, y - 64, PATHING_TYPE_BUILDABILITY) and not IsTerrainPathable(x - 64, y + 64, PATHING_TYPE_BUILDABILITY) and not IsTerrainPathable(x + 64, y + 64, PATHING_TYPE_BUILDABILITY)
+endfunction
+
+// Tiny buildings need buildable ground, as in Warcraft III (OpenWCIII's AIbl checks it; our old one did not), and
+// the ground at the camera in OrcX01_02 is not buildable: search rings around the hero for a spot that is
+function nxj_tower takes integer order returns boolean
+    local real r = 200
+    local integer a
+    local real x
+    local real y
+    loop
+        exitwhen r > 3000
+        set a = 0
+        loop
+            exitwhen a >= 16
+            set x = GetUnitX(nxj_d) + r * Cos(a * bj_PI / 8)
+            set y = GetUnitY(nxj_d) + r * Sin(a * bj_PI / 8)
+            if nxj_buildable(x, y) then
+                if IssuePointOrderById(nxj_d, order, x, y) then
+                    call NxLog("NXTEST ivory tower spot " + I2S(R2I(r)) + " away taken at " + I2S(R2I(x)) + "," + I2S(R2I(y)))
+                    return true
+                endif
+                call NxLog("NXTEST ivory tower: buildable spot " + I2S(R2I(x)) + "," + I2S(R2I(y)) + " refused")
+            endif
+            set a = a + 1
+        endloop
+        set r = r + 150
+    endloop
+    call NxLog("NXTEST ivory tower: no buildable ground within 3000")
+    return false
 endfunction
 
 function nxj_legion takes nothing returns nothing
@@ -126,10 +193,17 @@ function nxj_legion takes nothing returns nothing
     call NxLog("NXTEST before unholy legion: player 0 footmen " + I2S(nxj_count(Player(0), 'hfoo')))
     // a hostile guard tower for the Horn of the Clouds, made late: it shoots nearby units and draws them off
     set nxj_tower = CreateUnit(Player(PLAYER_NEUTRAL_AGGRESSIVE), 'hgtw', nxj_x + 500, nxj_y - 500, 0)
+    // a paused footman beside it, for the tower to shoot at (its hits are counted until the cloud is up)
+    set nxj_bait = CreateUnit(Player(0), 'hfoo', nxj_x + 500, nxj_y - 300, 0)
+    call PauseUnit(nxj_bait, true)
+    call nxj_watchBait()
+    // orders on a unit made this tick are refused (not yet seen): order the attack a moment later
+    call TimerStart(CreateTimer(), 0.5, false, function nxj_towerOrder)
     set s = nxj_give(nxj_c, 'scul')
     call NxLog("NXTEST order unholy legion: " + nxj_b2s(IssueImmediateOrderById(nxj_c, 852008 + s)))
     set s = nxj_give(nxj_d, 'tsct')
-    call NxLog("NXTEST order ivory tower: " + nxj_b2s(IssuePointOrderById(nxj_d, 852008 + s, GetUnitX(nxj_d) - 200, GetUnitY(nxj_d) + 200)))
+    // the first of a few spots that takes it (some ground near the camera may be unbuildable)
+    call NxLog("NXTEST order ivory tower: " + nxj_b2s(nxj_tower(852008 + s)) + " buildable at " + I2S(R2I(GetUnitX(nxj_d))) + "," + I2S(R2I(GetUnitY(nxj_d))) + " " + I2S(R2I(GetTerrainCliffLevel(GetUnitX(nxj_d), GetUnitY(nxj_d)))) + " " + nxj_b2s(not IsTerrainPathable(GetUnitX(nxj_d) - 200, GetUnitY(nxj_d) + 200, PATHING_TYPE_BUILDABILITY)))
     call TimerStart(CreateTimer(), 2.0, false, function nxj_fog)
 endfunction
 
@@ -150,7 +224,8 @@ function nxj_points takes nothing returns nothing
         call KillUnit(CreateUnit(Player(PLAYER_NEUTRAL_AGGRESSIVE), 'hfoo', GetUnitX(nxj_c) + 150 + i * 60, GetUnitY(nxj_c) + 250, 0))
         set i = i + 1
     endloop
-    call TimerStart(CreateTimer(), 3.0, false, function nxj_legion)
+    // corpses become raisable after the death animation (footman 3.04 s) and DecayTime (2 s)
+    call TimerStart(CreateTimer(), 6.0, false, function nxj_legion)
 endfunction
 
 function nxj_steal takes nothing returns nothing

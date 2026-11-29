@@ -52,6 +52,9 @@ function nx4_main takes nothing returns nothing
     set nx4_grunt = CreateUnit(Player(0), 'ogru', nx4_x - 100, nx4_y - 100, 0)
     call SetUnitAcquireRange(nx4_grunt, 0)
     set nx4_geo = CreateUnit(Player(PLAYER_NEUTRAL_AGGRESSIVE), 'nkog', nx4_x - 300, nx4_y - 250, 0)
+    // creeps sleep at night (OpenWCIII's creep sleep): a sleeping geomancer casts nothing
+    call UnitWakeUp(nx4_geo)
+    call UnitAddSleep(nx4_geo, false)
     call SetUnitState(nx4_geo, UNIT_STATE_MANA, 500)
     call SetUnitAcquireRange(nx4_geo, 0)
     call SetUnitInvulnerable(nx4_geo, true)

@@ -353,7 +353,10 @@ public final class CGameSave {
 				if (!(ability instanceof CLevelingAbility)) {
 					continue;
 				}
-				final War3ID code = ability.getCode();
+				// warsmash-nx: the skill's alias, which the hero's skill list holds and selectHeroSkill takes. The
+				// code differs for campaign heroes' own skills (Rexxar's Storm Bolt ANsb has code AHtb, Cairne's
+				// AOs2/AOw2/AOr2), which were left out: those heroes lost them between zones.
+				final War3ID code = ability.getAlias();
 				if ((code == null) || !heroData.getSkillsAvailable().contains(code)) {
 					continue;
 				}

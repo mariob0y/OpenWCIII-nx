@@ -33,6 +33,7 @@ import com.etheller.interpreter.ast.value.RealJassValue;
 import com.etheller.interpreter.ast.value.visitor.BooleanJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.CodeJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
+import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.ObjectJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.warsmash.datasources.DataSource;
@@ -488,14 +489,16 @@ public class JassAIEnvironment {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("DoNothing",
 				(arguments, globalScope, triggerScope) -> null);
+		// warsmash-nx: NX_DEBUG (PC tests only, never set on the console) prints the AI scripts' traces (common.ai's
+		// Trace / TraceI... call these with the player first)
 		jassProgramVisitor.getJassNativeManager().createNative("DisplayText",
-				(arguments, globalScope, triggerScope) -> null);
+				(arguments, globalScope, triggerScope) -> nxTrace(arguments, 0));
 		jassProgramVisitor.getJassNativeManager().createNative("DisplayTextI",
-				(arguments, globalScope, triggerScope) -> null);
+				(arguments, globalScope, triggerScope) -> nxTrace(arguments, 1));
 		jassProgramVisitor.getJassNativeManager().createNative("DisplayTextII",
-				(arguments, globalScope, triggerScope) -> null);
+				(arguments, globalScope, triggerScope) -> nxTrace(arguments, 2));
 		jassProgramVisitor.getJassNativeManager().createNative("DisplayTextIII",
-				(arguments, globalScope, triggerScope) -> null);
+				(arguments, globalScope, triggerScope) -> nxTrace(arguments, 3));
 		jassProgramVisitor.getJassNativeManager().createNative("Trace",
 				(arguments, globalScope, triggerScope) -> null);
 		jassProgramVisitor.getJassNativeManager().createNative("TraceI",
@@ -916,13 +919,46 @@ public class JassAIEnvironment {
 					final int count = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
 					final int unitId = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					JassAIEnvironment.this.requestedAssaultSize += Math.max(0, count);
-					return BooleanJassValue.of(addUnitsToCaptain(assaultGroup, defenseGroup, count, unitId));
+					final boolean added = addUnitsToCaptain(assaultGroup, defenseGroup, count, unitId);
+					if (NX_DEBUG) {
+						System.err.println("NXTEST ai" + this.aiPlayerIndex + " AddAssault " + count + " "
+								+ new War3ID(unitId) + ": group " + this.assaultGroup.size() + "/"
+								+ this.requestedAssaultSize + ", defenders " + this.defenseGroup.size());
+					}
+					return BooleanJassValue.of(added);
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("AddDefenders",
 				(arguments, globalScope, triggerScope) -> {
 					final int count = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
 					final int unitId = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
-					return BooleanJassValue.of(addUnitsToCaptain(defenseGroup, assaultGroup, count, unitId));
+					// warsmash-nx: sets how many of that type defend (common.ai's BuildDefenders calls it on every
+					// pass); adding count more each time made every such unit a defender, so no attack wave ever
+					// formed (OrcX02_06: 33 defenders, waves of 0)
+					pruneCaptainGroup(defenseGroup);
+					int have = 0;
+					for (final CUnit unit : defenseGroup) {
+						if (unit.getTypeId().getValue() == unitId) {
+							have++;
+						}
+					}
+					if (have < count) {
+						addUnitsToCaptain(defenseGroup, assaultGroup, count - have, unitId);
+					}
+					else if (have > count) {
+						for (int k = defenseGroup.size() - 1; (k >= 0) && (have > count); k--) {
+							if (defenseGroup.get(k).getTypeId().getValue() == unitId) {
+								defenseGroup.remove(k);
+								have--;
+							}
+						}
+					}
+					int now = 0;
+					for (final CUnit unit : defenseGroup) {
+						if (unit.getTypeId().getValue() == unitId) {
+							now++;
+						}
+					}
+					return BooleanJassValue.of(now >= count);
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetCaptainX",
 				(arguments, globalScope, triggerScope) -> RealJassValue.of(JassAIEnvironment.this.captainX));
@@ -1057,7 +1093,24 @@ public class JassAIEnvironment {
 	}
 
 	public void pushCommand(final int command, final int data) {
+		if (NX_DEBUG) {
+			System.err.println("NXTEST ai" + this.aiPlayerIndex + " command " + command + " data " + data);
+		}
 		this.pendingCommands.addLast(new AiCommand(command, data));
+	}
+
+	private static final boolean NX_DEBUG = System.getenv("NX_DEBUG") != null;
+
+	private JassValue nxTrace(final java.util.List<JassValue> arguments, final int numbers) {
+		// arguments: the player, the message, then the numbers
+		if (NX_DEBUG && (arguments.size() >= 2)) {
+			String text = arguments.get(1).visit(StringJassValueVisitor.getInstance());
+			for (int k = 2; (k <= (numbers + 1)) && (k < arguments.size()) && (text != null); k++) {
+				text = text.replaceFirst("%d", Integer.toString(arguments.get(k).visit(IntegerJassValueVisitor.getInstance())));
+			}
+			System.err.println("NXTEST ai" + this.aiPlayerIndex + " trace: " + (text == null ? "null" : text.trim()));
+		}
+		return null;
 	}
 
 	public GlobalScope getGlobalScope() {
@@ -1162,6 +1215,10 @@ public class JassAIEnvironment {
 			return false;
 		}
 		pruneAssaultGroup();
+		if (NX_DEBUG) {
+			System.err.println("NXTEST ai" + this.aiPlayerIndex + " SuicidePlayer " + targetPlayer.getId()
+					+ ": group " + this.assaultGroup.size());
+		}
 		if (this.assaultGroup.isEmpty()) {
 			return false;
 		}
@@ -1173,6 +1230,10 @@ public class JassAIEnvironment {
 						&& !unit.isInvulnerable() && (preferBuildings || !unit.isBuilding()),
 				targets);
 		if (target == null) {
+			if (NX_DEBUG) {
+				System.err.println("NXTEST ai" + this.aiPlayerIndex + " SuicidePlayer: no target of player "
+						+ targetPlayer.getId());
+			}
 			return false;
 		}
 		this.captainX = target.getX();
@@ -2110,6 +2171,15 @@ public class JassAIEnvironment {
 			return null;
 		}
 		final JassProgram jassProgramVisitor = new JassProgram();
+		if (NX_DEBUG && (System.getenv("NX_AI_CALLS") != null)) {
+			// warsmash-nx, PC tests: the first native calls of each AI script, to see where one stops
+			final int[] calls = { 0 };
+			jassProgramVisitor.getJassNativeManager().setNxCallLog(name -> {
+				if (!name.startsWith("Convert") && (calls[0]++ < 400)) {
+					System.err.println("NXTEST ai" + aiPlayerIndex + " native " + name);
+				}
+			});
+		}
 		final JassAIEnvironment environment = new JassAIEnvironment(jassProgramVisitor, dataSource, uiViewport, uiScene,
 				gameUI, mapConfig, simulation, aiPlayerIndex);
 

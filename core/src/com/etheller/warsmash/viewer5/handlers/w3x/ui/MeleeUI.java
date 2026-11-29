@@ -595,6 +595,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 	private final Matrix4 movieProjection = new Matrix4();
 	private final Matrix4 savedMovieProjection = new Matrix4();
 	private float movieClock;
+	private final MovieClock movieSoundClock = new MovieClock();
 	private float movieNextFrameTime;
 	private MovieCaptionOverlay movieCaptionOverlay;
 	private final List<com.etheller.warsmash.viewer5.handlers.w3x.simulation.quest.CQuest> registeredQuests = new ArrayList<>();
@@ -1735,6 +1736,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		this.ignoreFrames = new String[] { "SmashHoverTip", "SmashHpBar", "SmashGameMessageFrame" };
 
 		this.meleeUIMinimap = createMinimap(this.war3MapViewer);
+		this.meleeUIMinimap.setIconSource(this.war3MapViewer.mapMpq);
 		createIdleWorkerControl();
 
 		this.meleeUIAbilityActivationReceiver = new MeleeUIAbilityActivationReceiver(
@@ -2439,13 +2441,14 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 			if ((board == null) || !board.isDisplayed()) {
 				continue;
 			}
+			final String boardText = board.toDisplayText();
+			if (boardText.isEmpty()) {
+				continue;
+			}
 			if (leadText.length() > 0) {
 				leadText.append("\n\n");
 			}
-			leadText.append(board.getLabel());
-			for (final CLeaderboard.Item item : board.getItems()) {
-				leadText.append('\n').append(item.label).append(": ").append(item.value);
-			}
+			leadText.append(boardText);
 		}
 		if (this.leaderboardOverlayText != null) {
 			this.rootFrame.setText(this.leaderboardOverlayText, leadText.toString());
@@ -2467,9 +2470,10 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		if (this.leaderboardOverlayText == null) {
 			this.leaderboardOverlayText = (StringFrame) this.rootFrame.createFrame("StandardValueTextTemplate",
 					this.rootFrame, 0, 0);
+			// top right, under the resource bar, as Warcraft III draws leaderboards (no Durotar map has a multiboard)
 			this.leaderboardOverlayText.addAnchor(
-					new AnchorDefinition(FramePoint.TOPLEFT, GameUI.convertX(this.uiViewport, 0.02f),
-							GameUI.convertY(this.uiViewport, -0.08f)));
+					new AnchorDefinition(FramePoint.TOPRIGHT, GameUI.convertX(this.uiViewport, -0.02f),
+							GameUI.convertY(this.uiViewport, -0.04f)));
 			this.leaderboardOverlayText.setWidth(GameUI.convertX(this.uiViewport, 0.22f));
 			this.leaderboardOverlayText.setVisible(false);
 			this.rootFrame.add(this.leaderboardOverlayText);
@@ -4178,7 +4182,9 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 										this.war3MapViewer.simulation.getPlayer(simulationUnit.getPlayerIndex())
 												.getTechtreeUnlocked(weaponUpgradeId)));
 					}
-					if (simulationUnit.getCurrentAttacks().size() > 1) {
+					// warsmash-nx: not for heroes, whose attributes take that place (Rexxar has two weapons: his second
+					// damage line overlapped Strength); Warcraft III's hero panel shows the first attack only
+					if ((simulationUnit.getCurrentAttacks().size() > 1) && (simulationUnit.getHeroData() == null)) {
 						final CUnitAttack attackTwo = simulationUnit.getCurrentAttacks().get(1);
 						this.attack2Icon.setVisible(attackTwo.isShowUI());
 						this.attack2IconBackdrop.setTexture(damageBackdrops.getTexture(attackTwo.getAttackType()));
@@ -5095,6 +5101,17 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		}
 		else if (isEscMenuOpen()) {
 			root = this.smashEscMenu;
+		}
+		else if ((this.heroBar != null) && this.userControlEnabled && !this.moviePlaying
+				&& (this.cinematicCameraInstance == null) && this.consoleUI.isVisible()) {
+			// warsmash-nx: during play the D-pad drives the hero bar (up = next hero, down = centre on it)
+			if (direction == PadNavigation.UP) {
+				return this.heroBar.padNextHero();
+			}
+			if (direction == PadNavigation.DOWN) {
+				return this.heroBar.padCentreHero();
+			}
+			return false;
 		}
 		else {
 			return false;
@@ -7240,6 +7257,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		final MovieBackend.Video session = opened.video;
 		final java.io.File movieFile = opened.file;
 		this.movieClock = 0f;
+		this.movieSoundClock.reset();
 		this.movieNextFrameTime = 0f;
 		this.movieSession = new MissionMovie(session, opened.audio, opened.captions);
 		setCinematicAudio(true);
@@ -7358,7 +7376,11 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 			this.movieTexture.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
 			this.movieTextureSession = session;
 		}
-		if (this.movieNextFrameTime > 0) this.movieClock += deltaTime;
+		if (this.movieNextFrameTime > 0) {
+			// warsmash-nx: the clock follows the soundtrack while it plays (MovieClock)
+			this.movieSoundClock.advance(deltaTime, movie.audio());
+			this.movieClock = this.movieSoundClock.getSeconds();
+		}
 		if (this.movieClock >= session.getDurationSeconds()
 				|| (session.isFinished() && this.movieClock >= this.movieNextFrameTime)) {
 			endPlayCinematic();

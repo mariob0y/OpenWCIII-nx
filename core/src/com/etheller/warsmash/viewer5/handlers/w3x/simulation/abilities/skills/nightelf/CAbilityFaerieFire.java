@@ -71,7 +71,9 @@ public final class CAbilityFaerieFire extends CAbilityTargetSpellBase implements
 		this.armorReduction = definition.getFieldAsFloat(AbilityFields.DATA_A + level, 0);
 		final String authoredBuff = definition.getField(AbilityFields.BUFF + level);
 		this.buffId = authoredBuff.length() == 4 ? War3ID.fromString(authoredBuff) : DEFAULT_BUFF;
-		this.requirements = CUnitData.parseRequirements(definition.getFieldAsList("Requires"),
+		// warsmash-nx: creep / item copies (ACcy, ACdm, AIcm, ...) have checkDep 0 and need no research
+		this.requirements = definition.getFieldAsInteger("checkDep", 0) == 0 ? JavaCompat.listOf()
+				: CUnitData.parseRequirements(definition.getFieldAsList("Requires"),
 				definition.getFieldAsList("Requiresamount"));
 		if (definition.getFieldAsList(AbilityFields.TARGETS_ALLOWED + level).isEmpty()) {
 			getTargetsAllowed().addAll(CTargetType.parseTargetTypeSet(definition.getFieldAsList(AbilityFields.TARGETS_ALLOWED)));

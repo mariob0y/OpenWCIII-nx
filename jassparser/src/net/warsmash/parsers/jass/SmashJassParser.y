@@ -3,7 +3,15 @@
 	String currentFile;
 	
 	public YYLexer(Reader r) {
-		jflexLexer = new SmashJassLexer(r);
+		// warsmash-nx: octal literals ("PlayerEx(03)") become decimal first; the lexer does not know them
+		Reader source;
+		try {
+			source = net.warsmash.parsers.jass.util.JassOctalLiterals.rewrite(r);
+		}
+		catch (final IOException e) {
+			throw new java.io.UncheckedIOException(e);
+		}
+		jflexLexer = new SmashJassLexer(source);
 	}
 	
 	@Override

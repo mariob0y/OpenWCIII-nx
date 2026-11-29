@@ -47,6 +47,7 @@ function nxt_report takes nothing returns nothing
 endfunction
 
 function nxt_castWard takes nothing returns nothing
+    call NxLog("NXTEST healing wave after 3 s: grunt1 " + R2S(GetWidgetLife(nxt_ally1)) + " grunt2 " + R2S(GetWidgetLife(nxt_ally2)) + " (from 100; expect 230 and 197)")
     call NxLog("NXTEST rokhan levels: healingwave " + I2S(GetUnitAbilityLevel(nxt_rok, 'ANhw')) + " serpentward " + I2S(GetUnitAbilityLevel(nxt_rok, 'Arsw')) + " sp " + I2S(GetHeroSkillPoints(nxt_rok)) + " order now " + I2S(GetUnitCurrentOrder(nxt_rok)))
     call NxLog("NXTEST order ward: " + nxt_b2s(IssuePointOrder(nxt_rok, "ward", nxt_x + 150, nxt_y - 150)))
     call NxLog("NXTEST order ward by id: " + nxt_b2s(IssuePointOrderById(nxt_rok, 852504, nxt_x + 150, nxt_y - 150)))
@@ -92,6 +93,9 @@ function nxt_main takes nothing returns nothing
     set nxt_ally2 = CreateUnit(Player(0), 'ogru', nxt_x - 300, nxt_y + 150, 0)
     call SetUnitState(nxt_ally1, UNIT_STATE_LIFE, 100)
     call SetUnitState(nxt_ally2, UNIT_STATE_LIFE, 100)
+    // they stay put (a fight elsewhere killed them before the report)
+    call SetUnitAcquireRange(nxt_ally1, 0)
+    call SetUnitAcquireRange(nxt_ally2, 0)
     set nxt_foe = CreateUnit(Player(PLAYER_NEUTRAL_AGGRESSIVE), 'hfoo', nxt_x + 350, nxt_y, 180)
     call PauseUnit(nxt_foe, true)
 

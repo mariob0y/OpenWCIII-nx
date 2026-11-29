@@ -61,6 +61,8 @@ public final class CAbilityPhaseShift extends CAbilityNoTargetSpellBase {
 		}
 	}
 
+	private static final War3ID PHASE_SHIFT_BUFF = War3ID.fromString("Bpsh");
+
 	private static boolean canShift(final CUnit unit) {
 		final CAbilityManaFlare flare = unit.getFirstAbilityOfType(CAbilityManaFlare.class);
 		return !unit.isDead() && !unit.isHidden() && !unit.isPaused() && !unit.isInvulnerable()
@@ -82,6 +84,10 @@ public final class CAbilityPhaseShift extends CAbilityNoTargetSpellBase {
 		caster.setInvulnerable(true);
 		caster.setPaused(true);
 		caster.setHidden(true);
+		// warsmash-nx: the Phase Shift buff while shifted, so GetUnitAbilityLevel(u, 'Bpsh') sees it as in WC3
+		com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nx.NxBuff.apply(game, caster,
+				new com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nx.NxBuff(
+						game.getHandleIdAllocator().createId(), PHASE_SHIFT_BUFF, getDuration()));
 		this.returnTimer = new CTimer() {
 			@Override
 			public void onFire(final CSimulation simulation) {

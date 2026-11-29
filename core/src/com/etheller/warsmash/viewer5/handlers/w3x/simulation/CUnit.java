@@ -1760,7 +1760,12 @@ public class CUnit extends CWidget {
 
 	public void checkDisabledAbilities(final CSimulation simulation, final boolean disable) {
 		if (disable) {
-			for (final CAbility ability : this.abilities) {
+			// warsmash-nx: a copy, as the enable branch below: onRemove may add or remove abilities (leaving the
+			// OrcX02 hub threw ConcurrentModificationException here, which stopped the game)
+			for (final CAbility ability : new ArrayList<>(this.abilities)) {
+				if (!this.abilities.contains(ability)) {
+					continue;
+				}
 				if (!ability.isRequirementsMet(simulation, this)) {
 					ability.setDisabled(true, CAbilityDisableType.REQUIREMENTS);
 				}
@@ -3222,6 +3227,17 @@ public class CUnit extends CWidget {
 			this.guardReturnTick = simulation.getGameTurnTick() + simulation.getGameplayConstants().getGuardReturnTicks();
 		}
 		simulation.unitDamageEvent(this, weaponSoundType, this.unitType.getArmorType());
+		// warsmash-nx: EVENT_UNIT_DAMAGED was never fired (no Durotar map uses it; other maps do). In Warcraft III it
+		// fires before the life changes; here the life is already reduced.
+		if (!isInvulnerable()) {
+			final List<CWidgetEvent> damagedEvents = getEventList(JassGameEventsWar3.EVENT_UNIT_DAMAGED);
+			if (damagedEvents != null) {
+				for (final CWidgetEvent event : new ArrayList<>(damagedEvents)) {
+					event.fire(this, CommonTriggerExecutionScope.unitDamagedScope(JassGameEventsWar3.EVENT_UNIT_DAMAGED,
+							event.getTrigger(), this, source, trueDamage));
+				}
+			}
+		}
 		if (!isInvulnerable() && isDead()) {
 			if (!wasDead) {
 				kill(simulation, source);
@@ -4384,6 +4400,18 @@ public class CUnit extends CWidget {
 
 	public boolean isNxLocust() {
 		return this.nxLocust;
+	}
+
+	// warsmash-nx: UnitSetUsesAltIcon - drawn on the minimap with the map's SetAltMinimapIcon (the Founding of
+	// Durotar marks its zone entrances so)
+	private boolean usesAltMinimapIcon;
+
+	public boolean isUsesAltMinimapIcon() {
+		return this.usesAltMinimapIcon;
+	}
+
+	public void setUsesAltMinimapIcon(final boolean usesAltMinimapIcon) {
+		this.usesAltMinimapIcon = usesAltMinimapIcon;
 	}
 
 	public void setNxLocust(final boolean locust) {

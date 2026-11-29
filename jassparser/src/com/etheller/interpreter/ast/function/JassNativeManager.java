@@ -19,6 +19,13 @@ public class JassNativeManager {
 		this.nameToNativeCode = new HashMap<>();
 	}
 
+	/** warsmash-nx: PC tests only (NX_DEBUG): when set before the scripts are read, every native call is reported. */
+	private java.util.function.Consumer<String> nxCallLog;
+
+	public void setNxCallLog(final java.util.function.Consumer<String> log) {
+		this.nxCallLog = log;
+	}
+
 	/** warsmash-nx: whether a native body is registered (and not yet bound to a declaration). */
 	public boolean hasNative(final String name) {
 		return this.nameToNativeCode.containsKey(name);
@@ -45,7 +52,13 @@ public class JassNativeManager {
 			return;
 //			throw new RuntimeException("Native already registered: " + name);
 		}
-		final JassFunction nativeCode = this.nameToNativeCode.remove(name);
+		final JassFunction registeredCode = this.nameToNativeCode.remove(name);
+		final java.util.function.Consumer<String> log = this.nxCallLog;
+		final JassFunction nativeCode = ((log == null) || (registeredCode == null)) ? registeredCode
+				: (arguments, globalScope, triggerScope) -> {
+					log.accept(name);
+					return registeredCode.call(arguments, globalScope, triggerScope);
+				};
 		final List<JassParameter> parameters = JassParameterDefinition.resolve(parameterDefinitions, globals);
 		final JassType returnType = returnTypeToken.resolve(globals);
 		globals.defineFunction(lineNo, sourceFile, name,

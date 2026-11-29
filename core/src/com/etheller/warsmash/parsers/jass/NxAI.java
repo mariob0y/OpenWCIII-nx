@@ -189,7 +189,7 @@ public final class NxAI {
 		}
 		for (int k = 0; k < BRAINS.size(); k++) {
 			final Brain b = BRAINS.get(k);
-			if (b.dead || b.paused) {
+			if (b.dead || b.paused || sim.isAiPaused(b.player)) {
 				continue;
 			}
 			try {

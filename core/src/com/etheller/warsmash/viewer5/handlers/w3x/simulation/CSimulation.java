@@ -104,9 +104,23 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
 	public void setMissionCheckpoint(final com.etheller.warsmash.viewer5.handlers.w3x.simulation.save.MissionCheckpoint value) { this.missionCheckpoint = value; }
 	public com.etheller.warsmash.viewer5.handlers.w3x.simulation.save.MissionCheckpoint getMissionCheckpoint() { return this.missionCheckpoint; }
 	public boolean isUpdating() { return this.updating; }
+
+	private boolean nxUnlogged;
+
+	/**
+	 * warsmash-nx, PC tests (NX_DEBUG steps): runs work without logging the inputs it makes itself (the step is
+	 * logged and replayed as one entry), as a trigger's are not logged inside a tick. A SaveGame it reaches is still
+	 * written at once (deferring it to after the tick wrote it after the level change had begun).
+	 */
+	public void runUnlogged(final Runnable work) {
+		final boolean was = this.nxUnlogged;
+		this.nxUnlogged = true;
+		try { work.run(); }
+		finally { this.nxUnlogged = was; }
+	}
 	public void recordMissionInput(final int kind, final int a, final int b, final int c, final int d,
 			final int e, final float x, final float y, final boolean queue, final String text) {
-		if (this.missionCheckpoint != null && !this.updating) this.missionCheckpoint.record(kind, a, b, c, d, e, x, y, queue, text);
+		if (this.missionCheckpoint != null && !this.updating && !this.nxUnlogged) this.missionCheckpoint.record(kind, a, b, c, d, e, x, y, queue, text);
 	}
 	private final CAbilityData abilityData;
 	private final CUnitData unitData;
@@ -160,6 +174,9 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
 	private GlobalScope globalScope;
 	private final java.util.Map<Integer, com.etheller.warsmash.parsers.jass.JassAIEnvironment> aiEnvironments = new java.util.TreeMap<>();
 	private final List<GlobalScope> aiGlobalScopes = new ArrayList<>();
+	// warsmash-nx: PauseCompAI (PauseAllUnitsBJ around every cinematic): those players' AI scripts wait
+	private final java.util.Set<Integer> pausedAiPlayers = new java.util.HashSet<>();
+	private final java.util.Set<GlobalScope> pausedAiScopes = new java.util.HashSet<>();
 	private boolean fogMaskEnabled = true;
 	private boolean fogEnabled = true;
 	private final List<Runnable> postUpdateCallbacks = new ArrayList<>();
@@ -624,7 +641,9 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
 				this.globalScope.runThreads();
 			}
 			for (final GlobalScope aiScope : this.aiGlobalScopes) {
-				aiScope.runThreads();
+				if (!this.pausedAiScopes.contains(aiScope)) {
+					aiScope.runThreads();
+				}
 			}
 			return;
 		}
@@ -724,7 +743,9 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
 			this.globalScope.runThreads();
 		}
 		for (final GlobalScope aiScope : this.aiGlobalScopes) {
-			aiScope.runThreads();
+			if (!this.pausedAiScopes.contains(aiScope)) {
+				aiScope.runThreads();
+			}
 		}
 		// warsmash-nx: unit spell casting and creep camps for computer players (NxUnitAI), and our own
 		// campaign AI only where OpenWCIII's is absent
@@ -1373,14 +1394,36 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
 		return whichPlayer.addEvent(globalScope, whichTrigger, JassGameEventsWar3.EVENT_PLAYER_VICTORY);
 	}
 
+	// warsmash-nx: the stock limits Blizzard.j's InitNeutralBuildings sets (11 each) for the marketplace's
+	// random restock; -1 = no limit. Applied by AddItemToStock (CAbilitySellItems.addItemToStock).
+	private int allItemTypeSlots = -1;
+	// warsmash-nx: SetAltMinimapIcon - the icon units flagged by UnitSetUsesAltIcon show on the minimap
+	private String altMinimapIconPath;
+
+	public String getAltMinimapIconPath() {
+		return this.altMinimapIconPath;
+	}
+
+	public void setAltMinimapIconPath(final String altMinimapIconPath) {
+		this.altMinimapIconPath = altMinimapIconPath;
+	}
+
+	private int allUnitTypeSlots = -1;
+
 	public void setAllItemTypeSlots(final int slots) {
-		System.err.println(
-				"Ignoring call to set all item type slots to: " + slots + " (marketplace is not yet implemented)");
+		this.allItemTypeSlots = slots;
+	}
+
+	public int getAllItemTypeSlots() {
+		return this.allItemTypeSlots;
 	}
 
 	public void setAllUnitTypeSlots(final int slots) {
-		System.err.println(
-				"Ignoring call to set all unit type slots to: " + slots + " (marketplace is not yet implemented)");
+		this.allUnitTypeSlots = slots;
+	}
+
+	public int getAllUnitTypeSlots() {
+		return this.allUnitTypeSlots;
 	}
 
 	public void setTimeOfDaySuspended(final boolean flag) {
@@ -1415,9 +1458,35 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
 	public void addAiEnvironment(final com.etheller.warsmash.parsers.jass.JassAIEnvironment environment) {
 		this.aiEnvironments.put(environment.getAiPlayerIndex(), environment);
 		addAiGlobalScope(environment.getGlobalScope());
+		refreshPausedAiScopes();
 	}
 
 	public com.etheller.warsmash.parsers.jass.JassAIEnvironment getAiEnvironment(final int player) { return this.aiEnvironments.get(player); }
+
+	/** warsmash-nx: PauseCompAI. While paused, that player's AI script threads (and our NxAI brain) wait. */
+	public void setAiPaused(final int player, final boolean paused) {
+		if (paused) {
+			this.pausedAiPlayers.add(player);
+		}
+		else {
+			this.pausedAiPlayers.remove(player);
+		}
+		refreshPausedAiScopes();
+	}
+
+	public boolean isAiPaused(final int player) {
+		return this.pausedAiPlayers.contains(player);
+	}
+
+	private void refreshPausedAiScopes() {
+		this.pausedAiScopes.clear();
+		for (final Integer player : this.pausedAiPlayers) {
+			final com.etheller.warsmash.parsers.jass.JassAIEnvironment environment = this.aiEnvironments.get(player);
+			if (environment != null) {
+				this.pausedAiScopes.add(environment.getGlobalScope());
+			}
+		}
+	}
 
 	public void commandAi(final int player, final int command, final int data) {
 		final var environment = getAiEnvironment(player);

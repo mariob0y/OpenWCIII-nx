@@ -52,6 +52,9 @@ public class CommonTriggerExecutionScope extends TriggerExecutionScope {
 	private CUnit rescuer;
 	private CUnit dyingUnit;
 	private CUnit killingUnit;
+	// warsmash-nx: EVENT_UNIT_DAMAGED
+	private CUnit eventDamageSource;
+	private float eventDamage;
 	private CUnit decayingUnit;
 	private CUnit constructingStructure;
 	private CUnit cancelledStructure;
@@ -146,6 +149,8 @@ public class CommonTriggerExecutionScope extends TriggerExecutionScope {
 		this.rescuer = parentScope.rescuer;
 		this.dyingUnit = parentScope.dyingUnit;
 		this.killingUnit = parentScope.killingUnit;
+		this.eventDamageSource = parentScope.eventDamageSource;
+		this.eventDamage = parentScope.eventDamage;
 		this.decayingUnit = parentScope.decayingUnit;
 		this.constructingStructure = parentScope.constructingStructure;
 		this.cancelledStructure = parentScope.cancelledStructure;
@@ -287,6 +292,14 @@ public class CommonTriggerExecutionScope extends TriggerExecutionScope {
 
 	public CUnit getDyingUnit() {
 		return this.dyingUnit;
+	}
+
+	public CUnit getEventDamageSource() {
+		return this.eventDamageSource;
+	}
+
+	public float getEventDamage() {
+		return this.eventDamage;
 	}
 
 	public CUnit getKillingUnit() {
@@ -639,6 +652,18 @@ public class CommonTriggerExecutionScope extends TriggerExecutionScope {
 		scope.killingUnit = killingUnit;
 		scope.triggerEventId = triggerEventId;
 		scope.triggeringPlayer = player;
+		return scope;
+	}
+
+	/** warsmash-nx: EVENT_UNIT_DAMAGED (GetTriggerUnit = the damaged unit, GetEventDamageSource, GetEventDamage). */
+	public static CommonTriggerExecutionScope unitDamagedScope(final JassGameEventsWar3 triggerEventId,
+			final Trigger trigger, final CUnit damagedUnit, final CUnit source, final float damage) {
+		final CommonTriggerExecutionScope scope = new CommonTriggerExecutionScope(trigger, TriggerExecutionScope.EMPTY);
+		scope.triggerWidget = damagedUnit;
+		scope.triggeringUnit = damagedUnit;
+		scope.eventDamageSource = source;
+		scope.eventDamage = damage;
+		scope.triggerEventId = triggerEventId;
 		return scope;
 	}
 

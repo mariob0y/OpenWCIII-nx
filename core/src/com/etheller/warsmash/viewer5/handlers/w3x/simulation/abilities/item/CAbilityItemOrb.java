@@ -17,6 +17,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbstractCAbilityTypeDefinition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttackMissile;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitAttackPostDamageListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
@@ -39,6 +40,7 @@ public final class CAbilityItemOrb extends CAbilityPassiveSpellBase implements C
 	private static final War3ID TIMED_LIFE = War3ID.fromString("BTLF");
 	private final NonStackingStatBuff attackBonus;
 	private int alternateAttackMask;
+	private int projectileSpeed;
 	private float radius;
 	private String projectileArt;
 	private War3ID effectAbility;
@@ -66,6 +68,7 @@ public final class CAbilityItemOrb extends CAbilityPassiveSpellBase implements C
 		final int attackIndex = data.getFieldAsInteger(AbilityFields.DATA_E + level, 0);
 		this.alternateAttackMask = attackIndex >= 1 && attackIndex <= 2 ? 1 << (attackIndex - 1) : 0;
 		this.projectileArt = data.getFieldAsString("Missileart", 0);
+		this.projectileSpeed = data.getFieldAsInteger(AbilityFields.PROJECTILE_SPEED, 0);
 		final String effect = data.readSLKTag(AbilityFields.UNIT_ID + level);
 		this.effectAbility = effect.length() == 4 ? War3ID.fromString(effect) : null;
 		this.unitChance = data.getFieldAsInteger(AbilityFields.DATA_B + level, 0);
@@ -100,7 +103,32 @@ public final class CAbilityItemOrb extends CAbilityPassiveSpellBase implements C
 	public void onAdd(final CSimulation game, final CUnit unit) {
 		unit.addNonStackingStatBuff(this.attackBonus);
 		if (!VENOM.equals(getCode())) unit.addPostDamageListener(this);
+		armSpareWeapon(unit);
 		unit.computeUnitState(game, StateModBuffType.DISABLE_ATTACK);
+	}
+
+	/**
+	 * warsmash-nx (from NxItems.armSpareWeapon): the weapon an orb switches on is a spare one only orbs use (a
+	 * melee hero's second weapon, off in its unit data). Campaign heroes' spare weapon has a missile speed of 0,
+	 * which never arrives, so the orb supplies one (its Missilespeed, else 900) and homing. Seen on Founding of
+	 * Durotar: melee Cairne with an Orb of Fire attacked the harpy and never hit it.
+	 */
+	private void armSpareWeapon(final CUnit unit) {
+		final var attacks = unit.getUnitSpecificAttacks();
+		if ((this.alternateAttackMask == 0) || (attacks == null)
+				|| ((unit.getUnitType().getAttacksEnabled() & this.alternateAttackMask) != 0)) {
+			return;
+		}
+		final int index = this.alternateAttackMask == 1 ? 0 : 1;
+		if ((index < attacks.size()) && (attacks.get(index) instanceof CUnitAttackMissile missile)) {
+			if (this.projectileSpeed > 0) {
+				missile.setProjectileSpeed(this.projectileSpeed);
+			}
+			else if (missile.getProjectileSpeed() <= 0) {
+				missile.setProjectileSpeed(900);
+			}
+			missile.setProjectileHomingEnabled(true);
+		}
 	}
 
 	@Override

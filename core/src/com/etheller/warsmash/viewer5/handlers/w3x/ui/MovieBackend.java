@@ -42,7 +42,10 @@ public abstract class MovieBackend {
 
 		void stop();
 
-		/** Seconds of sound handed to the output so far. */
+		/**
+		 * The soundtrack's position: seconds of sound played so far (handed to the output, less what is still
+		 * queued there). The movie clock follows it (MovieClock).
+		 */
 		float getSubmittedSeconds();
 	}
 

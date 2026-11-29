@@ -41,7 +41,9 @@ public final class CAbilityControlMagic extends CAbilityTargetSpellBase {
 	public void populateData(final GameObject definition, final int level) {
 		this.maximumLevel = definition.getFieldAsInteger(AbilityFields.DATA_A + level, 0);
 		this.manaPerHitPoint = definition.getFieldAsFloat(AbilityFields.DATA_B + level, 0);
-		this.requirements = CUnitData.parseRequirements(definition.getFieldAsList("Requires"),
+		// warsmash-nx: creep / item copies (ACcy, ACdm, AIcm, ...) have checkDep 0 and need no research
+		this.requirements = definition.getFieldAsInteger("checkDep", 0) == 0 ? JavaCompat.listOf()
+				: CUnitData.parseRequirements(definition.getFieldAsList("Requires"),
 				definition.getFieldAsList("Requiresamount"));
 		if (CTargetType.parseTargetTypeSet(definition.getFieldAsList(AbilityFields.TARGETS_ALLOWED + level)).isEmpty()) {
 			getTargetsAllowed().addAll(CTargetType.parseTargetTypeSet(definition.getFieldAsList(AbilityFields.TARGETS_ALLOWED)));

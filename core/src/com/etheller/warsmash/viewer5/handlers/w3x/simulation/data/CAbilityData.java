@@ -500,8 +500,10 @@ public class CAbilityData {
 				(handleId, alias) -> new CAbilityAnimateDead(handleId, alias, OrderIds.animatedead)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AIan"), new CAbilityTypeDefinitionSpellBase(
 				(handleId, alias) -> new CAbilityAnimateDead(handleId, alias, OrderIds.itemanimatedead)));
+		// warsmash-nx: the data's Order for ACad is "animatedead" (neutralabilityfunc.txt), unlike creep Devour's
+		// own "creepdevour"; with creepanimatedead, scripts' IssueImmediateOrder(u, "animatedead") failed
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("ACad"), new CAbilityTypeDefinitionSpellBase(
-				(handleId, alias) -> new CAbilityAnimateDead(handleId, alias, OrderIds.creepanimatedead)));
+				(handleId, alias) -> new CAbilityAnimateDead(handleId, alias, OrderIds.animatedead)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AUdc"),
 				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityDeathCoil(handleId, alias)));
 		final var inferno = new CAbilityTypeDefinitionSpellBase(CAbilityInferno::new);
@@ -704,8 +706,19 @@ public class CAbilityData {
 		// warsmash-nx: fill in any remaining creep/campaign spells not already registered upstream
 		this.codeToAbilityTypeDefinition.putIfAbsent(War3ID.fromString("ACtb"),
 				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityThunderBolt(handleId, alias)));
-		com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nx.NxSpells
-				.register(this.codeToAbilityTypeDefinition);
+		// Registered into a map of their own first, so the codes OpenWCIII already implements (in Java above,
+		// or in the ability builder JSON below, which overwrites) can be listed once at startup.
+		final Map<War3ID, CAbilityTypeDefinition> nxDefinitions = new HashMap<>();
+		com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nx.NxSpells.register(nxDefinitions);
+		final StringBuilder nxShadowedByJava = new StringBuilder();
+		for (final Map.Entry<War3ID, CAbilityTypeDefinition> entry : nxDefinitions.entrySet()) {
+			if (this.codeToAbilityTypeDefinition.containsKey(entry.getKey())) {
+				nxShadowedByJava.append(' ').append(entry.getKey());
+			}
+			else {
+				this.codeToAbilityTypeDefinition.put(entry.getKey(), entry.getValue());
+			}
+		}
 
 		System.err.println("========================================================================");
 		System.err.println("Starting to load ability builder");
@@ -729,6 +742,15 @@ public class CAbilityData {
 			});
 		}
 
+		final StringBuilder nxReplacedByJson = new StringBuilder();
+		for (final Map.Entry<War3ID, CAbilityTypeDefinition> entry : nxDefinitions.entrySet()) {
+			if (!nxShadowedByJava.toString().contains(entry.getKey().toString())
+					&& (this.codeToAbilityTypeDefinition.get(entry.getKey()) != entry.getValue())) {
+				nxReplacedByJson.append(' ').append(entry.getKey());
+			}
+		}
+		System.err.println("warsmash-nx abilities: " + nxDefinitions.size() + " registered; OpenWCIII's Java wins for"
+				+ nxShadowedByJava + "; OpenWCIII's ability builder JSON wins for" + nxReplacedByJson);
 		System.err.println("========================================================================");
 		System.err.println("registered abilities");
 		System.err.println("========================================================================");

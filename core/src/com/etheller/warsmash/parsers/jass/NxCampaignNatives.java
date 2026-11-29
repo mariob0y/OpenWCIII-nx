@@ -42,6 +42,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CLevelingAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilitySellItems;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffTimedLife;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
@@ -107,6 +108,26 @@ public final class NxCampaignNatives {
 	/** Saves the game's own frame to core/assets/nxshots/<name>.png at the end of this frame (PC tests). */
 	public static void requestShot(final String name) {
 		pendingShot = "nxshots/" + name + ".png";
+	}
+
+	/** A frame read with getFrameBufferPixmap is bottom row first: flips it in place so the PNG reads upright. */
+	public static void flipRows(final com.badlogic.gdx.graphics.Pixmap pixmap) {
+		final java.nio.ByteBuffer px = pixmap.getPixels();
+		final int stride = pixmap.getWidth() * 4;
+		final int h = pixmap.getHeight();
+		final byte[] top = new byte[stride];
+		final byte[] bottom = new byte[stride];
+		for (int y = 0; y < (h / 2); y++) {
+			px.position(y * stride);
+			px.get(top);
+			px.position((h - 1 - y) * stride);
+			px.get(bottom);
+			px.position(y * stride);
+			px.put(bottom);
+			px.position((h - 1 - y) * stride);
+			px.put(top);
+		}
+		px.position(0);
 	}
 
 	public static String takePendingShot() {
@@ -221,6 +242,8 @@ public final class NxCampaignNatives {
 			return com.badlogic.gdx.Input.Keys.DPAD_RIGHT;
 		case "ESCAPE":
 			return com.badlogic.gdx.Input.Keys.ESCAPE;
+		case "ENTER":
+			return com.badlogic.gdx.Input.Keys.ENTER;
 		case "F1":
 			return com.badlogic.gdx.Input.Keys.F1;
 		case "F9":
@@ -285,30 +308,71 @@ public final class NxCampaignNatives {
 					}
 				}
 				else if (action.startsWith("script:")) {
-					// script:<file in a data source>@<function>: loads a JASS file into the running map and
-					// runs that function (Warsmash's LoadScriptFile body, which no loaded script declares)
-					final String[] pf = action.substring(7).split("@", 2);
-					final JassFunction loader = mapProgram.getJassNativeManager().getUnboundNative("LoadScriptFile");
-					final List<JassValue> args = new ArrayList<>();
-					args.add(new StringJassValue(pf[0]));
-					args.add(new StringJassValue(pf.length > 1 ? pf[1] : "main"));
-					loader.call(args, globals, com.etheller.interpreter.ast.scope.TriggerExecutionScope.EMPTY);
+					recordedDebugAction(sim, action);
 				}
 				else if (inputAction(action)) {
 					// a pad key, the camera stick, the cursor or a click (inputAction)
 					System.err.println("NXDEBUG   game paused " + sim.isGamePaused());
 				}
-				else if (action.contains("=")) {
-					final String[] kv = action.split("=", 2);
-					globals.setGlobal(kv[0], IntegerJassValue.of(Integer.parseInt(kv[1])));
-				}
 				else {
-					final com.etheller.interpreter.ast.scope.trigger.Trigger trigger = globals.getGlobal(action)
-							.visit(ObjectJassValueVisitor.<com.etheller.interpreter.ast.scope.trigger.Trigger>getInstance());
-					trigger.executeNow(globals, new CommonTriggerExecutionScope(trigger,
-							com.etheller.interpreter.ast.scope.TriggerExecutionScope.EMPTY));
+					recordedDebugAction(sim, action);
 				}
 			}
+		}
+	}
+
+	/** Prefix of the mission-log SCRIPT entries that hold an NX_DEBUG step (MissionCheckpoint replays them). */
+	public static final String DEBUG_REPLAY_PREFIX = "nxdebug:";
+
+	/**
+	 * An NX_DEBUG step that changes the game (a test script, a global, a trigger): logged in the mission's input log
+	 * like a player's input, so a saved mission (OpenWCIII's SaveGame / zone saves, which replay the logged inputs)
+	 * replays it at the same tick. Unlogged, the replay diverged ("Saved inputs were not fully consumed").
+	 */
+	private static void recordedDebugAction(final CSimulation sim, final String action) {
+		sim.recordMissionInput(com.etheller.warsmash.viewer5.handlers.w3x.simulation.save.MissionReplayLog.SCRIPT, 0, 0,
+				0, 0, 0, 0, 0, false, DEBUG_REPLAY_PREFIX + action);
+		// what the step does itself is not logged: replaying the step redoes it (a zone transition's SaveGame)
+		sim.runUnlogged(() -> runDebugAction(sim, action));
+	}
+
+	/** Replays a logged NX_DEBUG step (MissionCheckpoint, while a saved mission is rebuilt). */
+	public static void replayDebugAction(final CSimulation sim, final String action) {
+		System.err.println("NXDEBUG replay: " + action);
+		sim.runUnlogged(() -> runDebugAction(sim, action));
+	}
+
+	private static void runDebugAction(final CSimulation sim, final String action) {
+		final GlobalScope globals = sim.getGlobalScope();
+		if (action.startsWith("script:")) {
+			// script:<file in a data source>@<function>: loads a JASS file into the running map and
+			// runs that function (Warsmash's LoadScriptFile body, which no loaded script declares).
+			// LoadScriptFile only queues its function, so the step's later actions (a zone transition's
+			// export and save) ran first: load it with no function and run the function here, to the end
+			final String[] pf = action.substring(7).split("@", 2);
+			final String function = pf.length > 1 ? pf[1] : "main";
+			final JassFunction loader = mapProgram.getJassNativeManager().getUnboundNative("LoadScriptFile");
+			final List<JassValue> args = new ArrayList<>();
+			args.add(new StringJassValue(pf[0]));
+			args.add(new StringJassValue("nx_debug_no_function"));
+			loader.call(args, globals, com.etheller.interpreter.ast.scope.TriggerExecutionScope.EMPTY);
+			if (globals.getUserFunctionInstructionPtr(function) == null) {
+				System.err.println("NXDEBUG script: no function " + function + " in " + pf[0]);
+			}
+			else {
+				globals.runThreadUntilCompletion(globals.createThread(function, java.util.Collections.emptyList(),
+						com.etheller.interpreter.ast.scope.TriggerExecutionScope.EMPTY));
+			}
+		}
+		else if (action.contains("=")) {
+			final String[] kv = action.split("=", 2);
+			globals.setGlobal(kv[0], IntegerJassValue.of(Integer.parseInt(kv[1])));
+		}
+		else {
+			final com.etheller.interpreter.ast.scope.trigger.Trigger trigger = globals.getGlobal(action)
+					.visit(ObjectJassValueVisitor.<com.etheller.interpreter.ast.scope.trigger.Trigger>getInstance());
+			trigger.executeNow(globals, new CommonTriggerExecutionScope(trigger,
+					com.etheller.interpreter.ast.scope.TriggerExecutionScope.EMPTY));
 		}
 	}
 
@@ -713,6 +777,43 @@ public final class NxCampaignNatives {
 			return new ArrayList<>(args.subList(1, 4));
 		});
 		forward("IssueNeutralTargetOrderById", "IssueTargetOrderById", args -> new ArrayList<>(args.subList(1, 4)));
+		// Using an item is the order of its inventory slot (itemuse00 + slot), as a click on the item does.
+		// UnitUseItemPoint replaces OpenWCIII's stub (always false).
+		forwardItemUse("UnitUseItem", "IssueImmediateOrderById", false);
+		forwardItemUse("UnitUseItemTarget", "IssueTargetOrderById", false);
+		forwardItemUse("UnitUseItemPoint", "IssuePointOrderById", true);
+	}
+
+	/**
+	 * UnitUseItem*(unit, item, ...): issues the item's slot order with the remaining arguments (target widget,
+	 * or x and y); false when the unit does not carry the item.
+	 */
+	private static void forwardItemUse(final String name, final String target, final boolean replaceStub) {
+		if (program.getJassNativeManager().hasNative(name) && !replaceStub) {
+			return;
+		}
+		final JassFunction targetFunction = program.getJassNativeManager().getUnboundNative(target);
+		if (targetFunction == null) {
+			System.err.println("warsmash-nx: cannot forward " + name + ": no " + target);
+			return;
+		}
+		program.getJassNativeManager().createNative(name, (arguments, globalScope, triggerScope) -> {
+			final CUnit unit = arguments.get(0).visit(ObjectJassValueVisitor.<CUnit>getInstance());
+			final CItem item = arguments.get(1).visit(ObjectJassValueVisitor.<CItem>getInstance());
+			final CAbilityInventory inventory = unit == null ? null : unit.getInventoryData();
+			if ((item == null) || (inventory == null)) {
+				return BooleanJassValue.FALSE;
+			}
+			for (int slot = 0; slot < inventory.getItemCapacity(); slot++) {
+				if (inventory.getItemInSlot(slot) == item) {
+					final List<JassValue> rewritten = new ArrayList<>(arguments);
+					rewritten.set(1, IntegerJassValue.of(OrderIds.itemuse00 + slot));
+					return targetFunction.call(rewritten, globalScope, triggerScope);
+				}
+			}
+			return BooleanJassValue.FALSE;
+		});
+		defined.add(name);
 	}
 
 	private static int orderId(final JassValue orderString) {

@@ -81,7 +81,9 @@ public final class CAbilityAreaDispel extends CAbilityPointTargetSpellBase {
 			this.manaLoss = definition.getFieldAsFloat(AbilityFields.DATA_A + level, 0);
 			this.summonDamage = definition.getFieldAsFloat(AbilityFields.DATA_B + level, 0);
 		}
-		this.requirements = CUnitData.parseRequirements(definition.getFieldAsList("Requires"),
+		// warsmash-nx: creep / item copies (ACcy, ACdm, AIcm, ...) have checkDep 0 and need no research
+		this.requirements = definition.getFieldAsInteger("checkDep", 0) == 0 ? JavaCompat.listOf()
+				: CUnitData.parseRequirements(definition.getFieldAsList("Requires"),
 				definition.getFieldAsList("Requiresamount"));
 		if (definition.getFieldAsList(AbilityFields.TARGETS_ALLOWED + level).isEmpty()) {
 			getTargetsAllowed().addAll(

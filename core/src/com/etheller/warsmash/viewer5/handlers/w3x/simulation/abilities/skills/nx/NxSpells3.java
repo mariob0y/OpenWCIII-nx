@@ -24,6 +24,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.def
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbstractCAbilityTypeDefinition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.CAbilityTypeDefinitionSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitAttackEffectListenerStacking;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitAttackPreDamageListenerPriority;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitAttackPreDamageListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CDefenseType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitAttackDamageTakenListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitAttackDamageTakenModificationListener;
@@ -81,6 +84,7 @@ public final class NxSpells3 {
 		put(map, "Agyb", (h, a) -> new Upgraded(h, a, Upgraded.GYRO_BOMBS));
 		put(map, "Aroc", (h, a) -> new Upgraded(h, a, Upgraded.ROCKETS));
 		put(map, "Assk", (h, a) -> new HardenedSkin(h, a));
+		put(map, "Aaab", (h, a) -> new SunderingBlades(h, a));
 		put(map, "ANca", (h, a) -> new Passive(h, a, Passive.CLEAVE));
 		put(map, "AHfa", (h, a) -> new Passive(h, a, Passive.SEARING));
 		put(map, "ANba", (h, a) -> new Passive(h, a, Passive.BLACK_ARROW));
@@ -395,6 +399,60 @@ public final class NxSpells3 {
 		@Override
 		public void onRemove(final CSimulation game, final CUnit unit) {
 			unit.removeDamageTakenModificationListener(this.listener);
+			super.onRemove(game, unit);
+		}
+	}
+
+	/**
+	 * Sundering Blades (Ahsb, base Aaab; knights, 1.31): attacks deal Data B (0.15) more to targets whose armor
+	 * is Data C (1 = Medium), once the ability's Requires (Rhsb) is researched.
+	 */
+	public static final class SunderingBlades extends CAbilityPassiveSpellBase {
+		private static final boolean NX_DEBUG = System.getenv("NX_DEBUG") != null;
+		private float bonus;
+		private int defenseType;
+		private War3ID requires;
+		private final CUnitAttackPreDamageListener listener = (simulation, attacker, target, weaponType, attackType,
+				damageType, damageResult) -> {
+			final CUnit victim = target.visit(AbilityTargetVisitor.UNIT);
+			if (NX_DEBUG && (victim != null)) {
+				// warsmash-nx, PC tests only (never set on the console)
+				System.err.println("NXTEST sundering blades hit: armor " + victim.getDefenseType() + " (bonus on "
+						+ this.defenseType + ") requires " + this.requires + " researched "
+						+ ((this.requires == null) ? -1
+								: simulation.getPlayer(attacker.getPlayerIndex()).getTechtreeUnlocked(this.requires))
+						+ " base " + damageResult.getBaseDamage() + " bonus " + damageResult.getBonusDamage());
+			}
+			if ((victim != null) && (victim.getDefenseType().ordinal() == this.defenseType)
+					&& ((this.requires == null)
+							|| (simulation.getPlayer(attacker.getPlayerIndex()).getTechtreeUnlocked(this.requires) > 0))) {
+				damageResult.addBonusDamage(
+						(damageResult.getBaseDamage() + damageResult.getBonusDamage()) * this.bonus);
+			}
+			return new CUnitAttackEffectListenerStacking();
+		};
+
+		public SunderingBlades(final int handleId, final War3ID alias) {
+			super(handleId, alias, alias);
+		}
+
+		@Override
+		public void populateData(final GameObject go, final int level) {
+			this.bonus = NxSpells.data(go, AbilityFields.DATA_B, level);
+			this.defenseType = (int) NxSpells.data(go, AbilityFields.DATA_C, level);
+			final String req = go.getFieldAsString(AbilityFields.REQUIREMENTS, 0);
+			this.requires = (req != null) && (req.length() >= 4) ? War3ID.fromString(req.substring(0, 4)) : null;
+		}
+
+		@Override
+		public void onAdd(final CSimulation game, final CUnit unit) {
+			super.onAdd(game, unit);
+			unit.addPreDamageListener(CUnitAttackPreDamageListenerPriority.STACKING, this.listener);
+		}
+
+		@Override
+		public void onRemove(final CSimulation game, final CUnit unit) {
+			unit.removePreDamageListener(CUnitAttackPreDamageListenerPriority.STACKING, this.listener);
 			super.onRemove(game, unit);
 		}
 	}

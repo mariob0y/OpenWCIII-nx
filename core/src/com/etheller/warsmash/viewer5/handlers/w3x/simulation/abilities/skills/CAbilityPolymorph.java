@@ -55,7 +55,9 @@ public final class CAbilityPolymorph extends CAbilityTargetSpellBase {
 		this.hex = HEX.equals(getCode());
 		this.speedOrCreepLimit = definition.getFieldAsInteger(AbilityFields.DATA_A + level, 0);
 		this.buffId = AbstractCAbilityTypeDefinition.getBuffId(definition, level);
-		this.requirements = CUnitData.parseRequirements(definition.getFieldAsList("Requires"),
+		// warsmash-nx: creep / item copies (ACcy, ACdm, AIcm, ...) have checkDep 0 and need no research
+		this.requirements = definition.getFieldAsInteger("checkDep", 0) == 0 ? JavaCompat.listOf()
+				: CUnitData.parseRequirements(definition.getFieldAsList("Requires"),
 				definition.getFieldAsList("Requiresamount"));
 		this.landForms = readForms(definition, AbilityFields.DATA_B + level);
 		this.airForms = readForms(definition, AbilityFields.DATA_C + level);

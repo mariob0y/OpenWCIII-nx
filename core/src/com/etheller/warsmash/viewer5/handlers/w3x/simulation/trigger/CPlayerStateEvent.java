@@ -14,15 +14,16 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerStat
  * fires when the state's value starts satisfying the limit comparison.
  *
  * <p>
- * Retail fires on the transition into a matching value, not on every tick
- * while the value stays matching, so this event remembers the previous
- * evaluation and fires on the rising edge only.
+ * Not on every tick while the value stays matching. warsmash-nx: but on every change to a matching value,
+ * not only on the rising edge. The Founding of Durotar's AI top-ups need it: OrcX02_06 registers "gold <= 1000
+ * -> add 1000" while the AI players hold 500, then sets them to 750; with a rising edge only, the AIs were
+ * never topped up (their gold stays at or under 1000 as they spend it).
  */
 public class CPlayerStateEvent extends VariableEvent {
 	private final GlobalScope globalScope;
 	private final CPlayer player;
 	private final CPlayerState state;
-	private boolean wasMatching = false;
+	private double lastValue = Double.NaN;
 
 	public CPlayerStateEvent(final GlobalScope globalScope, final Trigger trigger, final CPlayer player,
 			final CPlayerState state, final CLimitOp limitOp, final double limitval) {
@@ -36,21 +37,21 @@ public class CPlayerStateEvent extends VariableEvent {
 		if (this.player == null) {
 			return;
 		}
-		final boolean matching = isMatching(this.player.getPlayerState(simulation, this.state));
-		if (matching && !this.wasMatching) {
+		final double value = this.player.getPlayerState(simulation, this.state);
+		if ((value != this.lastValue) && isMatching(value)) {
 			fire();
 		}
-		this.wasMatching = matching;
+		this.lastValue = value;
 	}
 
 	/**
-	 * Records the current evaluation without firing, so a registration made
-	 * while the state already satisfies the limit does not fire spuriously on
-	 * its first tick. Retail fires on state changes, not on registration.
+	 * Records the current value without firing, so a registration made while
+	 * the state already satisfies the limit does not fire on its first tick.
+	 * Retail fires on state changes, not on registration.
 	 */
 	public void captureInitial(final CSimulation simulation) {
 		if (this.player != null) {
-			this.wasMatching = isMatching(this.player.getPlayerState(simulation, this.state));
+			this.lastValue = this.player.getPlayerState(simulation, this.state);
 		}
 	}
 

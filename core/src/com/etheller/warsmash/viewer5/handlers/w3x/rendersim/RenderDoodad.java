@@ -8,6 +8,12 @@ import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.mdx.SequenceLoopMode;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
+import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
+import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
+import com.etheller.warsmash.viewer5.handlers.mdx.Sequence;
+import com.etheller.warsmash.util.War3ID;
+import java.util.EnumSet;
+import java.util.List;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.Terrain;
@@ -119,7 +125,84 @@ public class RenderDoodad {
 	}
 
 	public PrimaryTag getAnimation() {
-		return PrimaryTag.STAND;
+		return this.nxAnimation;
+	}
+
+	// warsmash-nx: SetDoodadAnimation / SetDoodadAnimationRect (the Founding of Durotar opens cages and puts out
+	// fires with them). The doodad type, and the animation a trigger chose, which the viewer keeps replaying
+	// (War3MapViewer.restartDoodadSequence) instead of the stand.
+	private War3ID typeId;
+	private PrimaryTag nxAnimation = PrimaryTag.STAND;
+	private EnumSet<SecondaryTag> nxAnimationSecondary = SequenceUtils.EMPTY;
+	private int nxFixedSequence = -1;
+
+	public float getX() {
+		return this.x;
+	}
+
+	public float getY() {
+		return this.y;
+	}
+
+	public War3ID getTypeId() {
+		return this.typeId;
+	}
+
+	public void setTypeId(final War3ID typeId) {
+		this.typeId = typeId;
+	}
+
+	public EnumSet<SecondaryTag> getAnimationSecondary() {
+		return this.nxAnimationSecondary;
+	}
+
+	/** A sequence picked by its exact name ("stand 2"), or -1. */
+	public int getFixedSequence() {
+		return this.nxFixedSequence;
+	}
+
+	/**
+	 * Plays a trigger's animation: a sequence of exactly that name if the model has one, else the tags it
+	 * names ("death", "stand alternate"), as SetUnitAnimation reads them.
+	 */
+	public void playNamedAnimation(final String name) {
+		if (!(this.instance instanceof MdxComplexInstance) || (name == null)) {
+			return;
+		}
+		final MdxComplexInstance complex = (MdxComplexInstance) this.instance;
+		final List<Sequence> sequences = ((MdxModel) complex.model).getSequences();
+		final String trimmed = name.trim();
+		for (int i = 0; i < sequences.size(); i++) {
+			if (trimmed.equalsIgnoreCase(sequences.get(i).getName().trim())) {
+				this.nxFixedSequence = i;
+				complex.setSequence(i);
+				return;
+			}
+		}
+		PrimaryTag primary = null;
+		final EnumSet<SecondaryTag> secondary = EnumSet.noneOf(SecondaryTag.class);
+		TokenLoop: for (final String token : trimmed.split("\\s+")) {
+			final String upper = token.toUpperCase(java.util.Locale.US);
+			for (final PrimaryTag tag : PrimaryTag.values()) {
+				if (upper.equals(tag.name())) {
+					primary = tag;
+					continue TokenLoop;
+				}
+			}
+			for (final SecondaryTag tag : SecondaryTag.values()) {
+				if (upper.equals(tag.name())) {
+					secondary.add(tag);
+					continue TokenLoop;
+				}
+			}
+		}
+		if (primary == null) {
+			return;
+		}
+		this.nxFixedSequence = -1;
+		this.nxAnimation = primary;
+		this.nxAnimationSecondary = secondary.isEmpty() ? SequenceUtils.EMPTY : secondary;
+		SequenceUtils.randomSequence(complex, primary, this.nxAnimationSecondary, true);
 	}
 
 	private byte lastFogStateColor = 0;

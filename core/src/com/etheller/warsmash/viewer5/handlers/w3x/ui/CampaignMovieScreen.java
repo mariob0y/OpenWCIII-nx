@@ -28,6 +28,7 @@ public final class CampaignMovieScreen extends ScreenAdapter {
     private Pixmap pixels;
     private Texture texture;
     private float elapsed;
+    private final MovieClock clock = new MovieClock();
     private double nextFrame;
     private boolean hasFrame;
     private boolean closed;
@@ -72,7 +73,11 @@ public final class CampaignMovieScreen extends ScreenAdapter {
         Gdx.gl.glViewport(0, 0, width, height);
         Gdx.gl.glClearColor(0, 0, 0, 1);
         Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
-        if (hasFrame) elapsed += delta;
+        if (hasFrame) {
+            // warsmash-nx: the clock follows the soundtrack while it plays (MovieClock)
+            clock.advance(delta, this.audio);
+            elapsed = clock.getSeconds();
+        }
         byte[] frame;
         int uploaded = 0;
         while (elapsed >= nextFrame && uploaded++ < 8 && (frame = session.pollFrame()) != null) {

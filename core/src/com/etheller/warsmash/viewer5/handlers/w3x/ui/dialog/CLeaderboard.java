@@ -10,6 +10,11 @@ import java.util.List;
 public class CLeaderboard {
 	private String label = "";
 	private boolean displayed;
+	// LeaderboardSetStyle (warsmash-nx): Durotar's boards show only their item names (no title, no values)
+	private boolean showLabel = true;
+	private boolean showNames = true;
+	private boolean showValues = true;
+	private boolean showIcons = true;
 	private final List<Item> items = new ArrayList<>();
 
 	public static final class Item {
@@ -30,6 +35,57 @@ public class CLeaderboard {
 
 	public void setLabel(final String label) {
 		this.label = label != null ? label : "";
+	}
+
+	public void setStyle(final boolean showLabel, final boolean showNames, final boolean showValues,
+			final boolean showIcons) {
+		this.showLabel = showLabel;
+		this.showNames = showNames;
+		this.showValues = showValues;
+		this.showIcons = showIcons;
+	}
+
+	public boolean isShowLabel() {
+		return this.showLabel;
+	}
+
+	public boolean isShowNames() {
+		return this.showNames;
+	}
+
+	public boolean isShowValues() {
+		return this.showValues;
+	}
+
+	public boolean isShowIcons() {
+		return this.showIcons;
+	}
+
+	/** The text the overlay shows: the title (when shown and set), then a line per item. */
+	public String toDisplayText() {
+		final StringBuilder text = new StringBuilder();
+		if (this.showLabel && !this.label.isEmpty() && !"(null)".equals(this.label)) {
+			text.append(this.label);
+		}
+		for (final Item item : this.items) {
+			final StringBuilder line = new StringBuilder();
+			if (this.showNames) {
+				line.append(item.label);
+			}
+			if (this.showValues) {
+				if (line.length() > 0) {
+					line.append(": ");
+				}
+				line.append(item.value);
+			}
+			if (line.length() > 0) {
+				if (text.length() > 0) {
+					text.append('\n');
+				}
+				text.append(line);
+			}
+		}
+		return text.toString();
 	}
 
 	public boolean isDisplayed() {

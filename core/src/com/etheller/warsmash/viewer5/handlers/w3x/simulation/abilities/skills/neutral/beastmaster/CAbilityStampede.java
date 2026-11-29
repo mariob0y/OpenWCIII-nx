@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.beastmaster;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -127,6 +128,15 @@ public class CAbilityStampede extends CAbilityPointTargetSpellBase {
 			this.caster = caster;
 		}
 
+		/**
+		 * warsmash-nx: an untargeted check: the beasts run over and blast units the caster's player cannot see
+		 * (the targeted form refused anything in fog, so beasts ran through hidden foes).
+		 */
+		private boolean hittable(final CSimulation game, final CUnit unit) {
+			return unit.canBeTargetedBy(game, this.caster, false, getTargetsAllowed(),
+					BooleanAbilityTargetCheckReceiver.<CWidget>getInstance().reset());
+		}
+
 		@Override
 		public void onLaunch(final CSimulation game, final CProjectile projectile, final AbilityTarget target) {
 		}
@@ -139,8 +149,7 @@ public class CAbilityStampede extends CAbilityPointTargetSpellBase {
 		@Override
 		public boolean canHitTarget(final CSimulation game, final CWidget target) {
 			final CUnit unit = target.visit(AbilityTargetVisitor.UNIT);
-			return (unit != null) && !unit.isDead()
-					&& unit.canBeTargetedBy(game, this.caster, getTargetsAllowed());
+			return (unit != null) && !unit.isDead() && hittable(game, unit);
 		}
 
 		@Override
@@ -150,11 +159,16 @@ public class CAbilityStampede extends CAbilityPointTargetSpellBase {
 			game.spawnSpellEffectOnPoint(x, y, 0, getAlias(), CEffectType.SPECIAL, 0).remove();
 			final List<CUnit> victims = new ArrayList<>();
 			game.getWorldCollision().enumUnitsInRange(x, y, CAbilityStampede.this.damageRadius, (enumUnit) -> {
-				if (!enumUnit.isDead() && enumUnit.canBeTargetedBy(game, this.caster, getTargetsAllowed())) {
+				if (!enumUnit.isDead() && hittable(game, enumUnit)) {
 					victims.add(enumUnit);
 				}
 				return false;
 			});
+			if (System.getenv("NX_DEBUG") != null) {
+				// warsmash-nx, PC tests only (never set on the console)
+				System.err.println("NXTEST stampede beast hit at " + (int) x + "," + (int) y + ": " + victims.size()
+						+ " victims in " + CAbilityStampede.this.damageRadius);
+			}
 			for (final CUnit victim : victims) {
 				victim.damage(game, this.caster, false, true, CAttackType.SPELLS, CDamageType.NORMAL,
 						CWeaponSoundTypeJass.WHOKNOWS.name(), CAbilityStampede.this.damage);

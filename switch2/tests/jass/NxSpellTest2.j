@@ -52,7 +52,7 @@ endfunction
 
 function nx2_final takes nothing returns nothing
     call NxLog("NXTEST foe lives at the end:" + nx2_lives())
-    call NxLog("NXTEST burn buff BNbf on foe 4: " + I2S(GetUnitAbilityLevel(nx2_foe[4], 'BNbf')))
+    call NxLog("NXTEST burn buff BNbf on foe 4: " + I2S(GetUnitAbilityLevel(nx2_foe[4], 'BNbf')) + " (expect 0: only units under Drunken Haze burn), on hazed foe 2: " + I2S(GetUnitAbilityLevel(nx2_foe[2], 'BNbf')))
     call NxLog("NXTEST rokhan life " + I2S(R2I(GetWidgetLife(nx2_rok))) + " (set to 300 before Locust Swarm)")
     call NxLog("NXTEST AI: player 0 bait lives (start 420 each):" + nx2_baitLives())
     call NxLog("NXTEST AI: hurt creep life " + I2S(R2I(GetWidgetLife(nx2_hurt))) + " (set to 100, paladin should heal it)")
@@ -101,6 +101,9 @@ function nx2_main takes nothing returns nothing
     call NxLog("NXTEST spell test 2 at " + R2S(nx2_x) + "," + R2S(nx2_y))
     call SetPlayerTechResearched(Player(0), 'Robs', 1)
     call SetPlayerTechResearched(Player(0), 'Rost', 2)
+    // Ensnare needs Roen, Stasis Trap Rowd (orcabilityfunc.txt Requires)
+    call SetPlayerTechResearched(Player(0), 'Roen', 1)
+    call SetPlayerTechResearched(Player(0), 'Rowd', 1)
     set nx2_rok = nx2_hero('Orkn', nx2_x, nx2_y, 10)
     call SelectHeroSkill(nx2_rok, 'ANhx')
     call SelectHeroSkill(nx2_rok, 'AOls')

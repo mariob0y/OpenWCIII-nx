@@ -68,9 +68,11 @@ final class MissionOptionsPanel {
 			this.draft.setGameSpeed(speed);
 			this.root.setDecoratedText((StringFrame) frame("GameSpeedValue"), speed.name());
 		});
-		((CheckBoxFrame) frame("InputSprocketCheckBox")).setEnabled(false);
-		((CheckBoxFrame) frame("MovementCheckBox")).setEnabled(false);
-		((CheckBoxFrame) frame("EnviroCheckBox")).setEnabled(false);
+		// warsmash-nx: 1.31's EscMenuOptionsPanel.fdf has no InputSprocketCheckBox (nor ResolutionValue); every
+		// map crashed here on 1.31 data
+		disableCheckBox("InputSprocketCheckBox");
+		disableCheckBox("MovementCheckBox");
+		disableCheckBox("EnviroCheckBox");
 
 		bindSlider("MouseScrollSlider", this.draft::getMouseScrollSpeed, this.draft::setMouseScrollSpeed);
 		bindSlider("KeyScrollSlider", this.draft::getKeyScrollSpeed, this.draft::setKeyScrollSpeed);
@@ -105,6 +107,12 @@ final class MissionOptionsPanel {
 		}
 		bindCheckBox("PositionalCheckBox", this.draft::isPositionalAudio, this.draft::setPositionalAudio);
 		this.panel.setVisible(false);
+	}
+
+	private void disableCheckBox(final String name) {
+		if (frame(name) instanceof CheckBoxFrame) {
+			((CheckBoxFrame) frame(name)).setEnabled(false);
+		}
 	}
 
 	private UIFrame frame(final String name) {
@@ -159,7 +167,9 @@ final class MissionOptionsPanel {
 		this.panel.setVisible(true);
 		showPage(0);
 		this.refreshControls.forEach(Runnable::run);
-		this.root.setText((StringFrame) frame("ResolutionValue"), Gdx.graphics.getWidth() + " x " + Gdx.graphics.getHeight());
+		if (frame("ResolutionValue") instanceof StringFrame) {
+			this.root.setText((StringFrame) frame("ResolutionValue"), Gdx.graphics.getWidth() + " x " + Gdx.graphics.getHeight());
+		}
 		this.root.setDecoratedText((StringFrame) frame("GameSpeedValue"), speed.name());
 		this.root.setDecoratedText((StringFrame) frame("DifficultyValue"), difficulty);
 		this.root.setDecoratedText((StringFrame) frame("CustomKeysValue"), "OFF");

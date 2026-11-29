@@ -99,6 +99,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.CustomCameraSetup;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDestructable;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDoodad;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderSpellEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityDataUI;
@@ -259,6 +260,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.NonStackingSta
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuffType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityActivationReceiver;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ExternStringMsgAbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CHashtable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CWidgetAbilityTargetCheckReceiver;
@@ -694,6 +696,119 @@ public class Jass2 {
 	}
 
 	public static final class CommonEnvironment {
+
+		/**
+		 * warsmash-nx, PC tests only (NX_DEBUG; never set on the console): when a script's order is refused,
+		 * prints each ability's reason ("NXTEST refused <ability> ..."), so a failing test says why.
+		 */
+		/** warsmash-nx, PC tests: names the check that refused, where the UI receiver leaves most of them blank. */
+		private static final class NxWhyNotReceiver
+				implements com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivationReceiver {
+			boolean ok;
+			String why = "";
+
+			private void no(final String reason) {
+				this.why = this.why.isEmpty() ? reason : this.why + "+" + reason;
+			}
+
+			@Override
+			public void useOk() {
+				this.ok = true;
+			}
+
+			@Override
+			public void unknownReasonUseNotOk() {
+				no("unknown");
+			}
+
+			@Override
+			public void notAnActiveAbility() {
+				no("notActive");
+			}
+
+			@Override
+			public void missingRequirement(final War3ID type, final int level) {
+				no("requires " + type + " " + level);
+			}
+
+			@Override
+			public void missingHeroLevelRequirement(final int level) {
+				no("heroLevel " + level);
+			}
+
+			@Override
+			public void noHeroSkillPointsAvailable() {
+				no("noSkillPoints");
+			}
+
+			@Override
+			public void disabled() {
+				no("disabled");
+			}
+
+			@Override
+			public void techtreeMaximumReached() {
+				no("techMax");
+			}
+
+			@Override
+			public void techItemAlreadyInProgress() {
+				no("inProgress");
+			}
+
+			@Override
+			public void cooldownNotYetReady(final float cooldownRemaining, final float cooldown) {
+				no("cooldown " + cooldownRemaining);
+			}
+
+			@Override
+			public void noChargesRemaining() {
+				no("noCharges");
+			}
+
+			@Override
+			public void activationCheckFailed(final String commandStringErrorKey) {
+				no(String.valueOf(commandStringErrorKey));
+			}
+		}
+
+		private void nxExplainRefusal(final CUnit unit, final int orderId, final CWidget target,
+				final AbilityPointTarget point, final boolean noTarget) {
+			if (System.getenv("NX_DEBUG") == null) {
+				return;
+			}
+			final StringBuilder reasons = new StringBuilder();
+			for (final CAbility ability : unit.getAbilities()) {
+				final NxWhyNotReceiver use = new NxWhyNotReceiver();
+				ability.checkCanUse(this.simulation, unit, orderId, use);
+				String reason = null;
+				if (!use.ok) {
+					reason = "use: " + use.why;
+				}
+				else if (target != null) {
+					final ExternStringMsgTargetCheckReceiver<CWidget> check = ExternStringMsgTargetCheckReceiver.getInstance();
+					ability.checkCanTarget(this.simulation, unit, orderId, target, check.reset());
+					reason = check.getTarget() != null ? null : "target: " + check.getExternStringKey();
+				}
+				else if (point != null) {
+					final ExternStringMsgTargetCheckReceiver<AbilityPointTarget> check = ExternStringMsgTargetCheckReceiver.getInstance();
+					ability.checkCanTarget(this.simulation, unit, orderId, point, check.reset());
+					reason = check.getTarget() != null ? null : "point: " + check.getExternStringKey();
+				}
+				else if (noTarget) {
+					final ExternStringMsgTargetCheckReceiver<Void> check = ExternStringMsgTargetCheckReceiver.getInstance();
+					ability.checkCanTargetNoTarget(this.simulation, unit, orderId, check.reset());
+					reason = check.getExternStringKey() == null ? null : "no target: " + check.getExternStringKey();
+				}
+				// a blank reason is kept too ("use: "): a sleeping or paused unit refuses so
+				if ((reason != null) && !reason.startsWith("target: null") && !reason.startsWith("point: null")) {
+					reasons.append(' ').append(ability.getAlias()).append(' ').append(reason).append(';');
+				}
+			}
+			System.err.println("NXTEST refused order " + orderId + " for " + unit.getUnitType().getTypeId() + ":"
+					+ reasons);
+		}
+
 		private JassThread initializationThread;
 
 		/** The queued map main function must finish before applying a loaded save. */
@@ -1289,6 +1404,9 @@ public class Jass2 {
 					defaultPlayerUnitOrderExecutor.issuePointOrder(whichUnit.getHandleId(), abilityHandleId, orderId,
 							targetAsPoint.x, targetAsPoint.y, false);
 				}
+				else {
+					nxExplainRefusal(whichUnit, orderId, null, targetAsPoint, false);
+				}
 				return BooleanJassValue.of(abilityHandleId != 0);
 			};
 			jassProgramVisitor.getJassNativeManager().createNative("IssuePointOrderById", issuePointOrderById);
@@ -1329,6 +1447,9 @@ public class Jass2 {
 							defaultPlayerUnitOrderExecutor.issuePointOrder(whichUnit.getHandleId(), abilityHandleId,
 									orderId, targetAsPoint.x, targetAsPoint.y, false);
 						}
+						if (abilityHandleId == 0) {
+							nxExplainRefusal(whichUnit, orderId, null, targetAsPoint, false);
+						}
 						return BooleanJassValue.of(abilityHandleId != 0);
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("IssueTargetOrder",
@@ -1362,6 +1483,9 @@ public class Jass2 {
 							defaultPlayerUnitOrderExecutor.issueTargetOrder(whichUnit.getHandleId(), abilityHandleId,
 									orderId, whichTarget.getHandleId(), false);
 						}
+						if (abilityHandleId == 0) {
+							nxExplainRefusal(whichUnit, orderId, whichTarget, null, false);
+						}
 						return BooleanJassValue.of(abilityHandleId != 0);
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("IssueTargetOrderById",
@@ -1394,6 +1518,9 @@ public class Jass2 {
 							defaultPlayerUnitOrderExecutor.issueTargetOrder(whichUnit.getHandleId(), abilityHandleId,
 									orderId, whichTarget.getHandleId(), false);
 						}
+						if (abilityHandleId == 0) {
+							nxExplainRefusal(whichUnit, orderId, whichTarget, null, false);
+						}
 						return BooleanJassValue.of(abilityHandleId != 0);
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("IssueImmediateOrder",
@@ -1423,6 +1550,9 @@ public class Jass2 {
 						}
 						defaultPlayerUnitOrderExecutor.issueImmediateOrder(whichUnit.getHandleId(), abilityHandleId,
 								orderId, false);
+						if (abilityHandleId == 0) {
+							nxExplainRefusal(whichUnit, orderId, null, null, true);
+						}
 						return BooleanJassValue.of(abilityHandleId != 0);
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("IssueImmediateOrderById",
@@ -1451,6 +1581,9 @@ public class Jass2 {
 						}
 						defaultPlayerUnitOrderExecutor.issueImmediateOrder(whichUnit.getHandleId(), abilityHandleId,
 								orderId, false);
+						if (abilityHandleId == 0) {
+							nxExplainRefusal(whichUnit, orderId, null, null, true);
+						}
 						return BooleanJassValue.of(abilityHandleId != 0);
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("UnitDamageTarget",
@@ -5040,7 +5173,8 @@ public class Jass2 {
 			jassProgramVisitor.getJassNativeManager().createNative("SetAllUnitTypeSlots",
 					(arguments, globalScope, triggerScope) -> {
 						final int slots = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
-						CommonEnvironment.this.simulation.setAllItemTypeSlots(slots);
+						// warsmash-nx: was setAllItemTypeSlots (a copy slip)
+						CommonEnvironment.this.simulation.setAllUnitTypeSlots(slots);
 						return null;
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("TriggerRegisterPlayerUnitEvent",
@@ -5365,7 +5499,8 @@ public class Jass2 {
 										new ArrayList<War3ID>());
 								whichUnit.add(CommonEnvironment.this.simulation, sellItems);
 							}
-							sellItems.addItemToStock(new War3ID(itemId), currentStock, stockMax);
+							sellItems.addItemToStock(new War3ID(itemId), currentStock, stockMax,
+									CommonEnvironment.this.simulation.getAllItemTypeSlots());
 						}
 						return null;
 					});
@@ -5415,7 +5550,19 @@ public class Jass2 {
 						return null;
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("SetItemTypeSlots",
-					(arguments, globalScope, triggerScope) -> null);
+					(arguments, globalScope, triggerScope) -> {
+						// warsmash-nx: one shop's limit on item types (AddItemToStock)
+						final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+						final int slots = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
+						if (whichUnit != null) {
+							for (final CAbility ability : whichUnit.getAbilities()) {
+								if (ability instanceof CAbilitySellItems) {
+									((CAbilitySellItems) ability).setTypeSlots(slots);
+								}
+							}
+						}
+						return null;
+					});
 			jassProgramVisitor.getJassNativeManager().createNative("SetUnitTypeSlots",
 					(arguments, globalScope, triggerScope) -> null);
 			jassProgramVisitor.getJassNativeManager().createNative("SetUnitUseFood",
@@ -5499,8 +5646,64 @@ public class Jass2 {
 						}
 						return playerstateType.getNullValue();
 					});
+			// warsmash-nx: were no-ops; the Founding of Durotar's triggers open cages and put out fires with them
 			jassProgramVisitor.getJassNativeManager().createNative("SetDoodadAnimationRect",
-					(arguments, globalScope, triggerScope) -> null);
+					(arguments, globalScope, triggerScope) -> {
+						final Rectangle rect = nullable(arguments, 0, ObjectJassValueVisitor.<Rectangle>getInstance());
+						final int doodadId = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
+						final String animation = CommonEnvironment.this.gameUI
+								.getTrigStr(arguments.get(2).visit(StringJassValueVisitor.getInstance()));
+						int matched = 0;
+						if (rect != null) {
+							for (final RenderDoodad doodad : war3MapViewer.doodads) {
+								if ((doodad.getTypeId() != null) && (doodad.getTypeId().getValue() == doodadId)
+										&& rect.contains(doodad.getX(), doodad.getY())) {
+									doodad.playNamedAnimation(animation);
+									matched++;
+								}
+							}
+						}
+						if (System.getenv("NX_DEBUG") != null) {
+							// PC tests only (never set on the console)
+							System.err.println("NXTEST doodad animation \"" + animation + "\" on "
+									+ new War3ID(doodadId) + ": " + matched + " doodads");
+						}
+						return null;
+					});
+			jassProgramVisitor.getJassNativeManager().createNative("SetDoodadAnimation",
+					(arguments, globalScope, triggerScope) -> {
+						final float x = arguments.get(0).visit(RealJassValueVisitor.getInstance()).floatValue();
+						final float y = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
+						final float radius = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
+						final int doodadId = arguments.get(3).visit(IntegerJassValueVisitor.getInstance());
+						final boolean nearestOnly = arguments.get(4).visit(BooleanJassValueVisitor.getInstance());
+						final String animation = CommonEnvironment.this.gameUI
+								.getTrigStr(arguments.get(5).visit(StringJassValueVisitor.getInstance()));
+						RenderDoodad nearest = null;
+						float nearestDistance = Float.MAX_VALUE;
+						for (final RenderDoodad doodad : war3MapViewer.doodads) {
+							if ((doodad.getTypeId() == null) || (doodad.getTypeId().getValue() != doodadId)) {
+								continue;
+							}
+							final float dx = doodad.getX() - x;
+							final float dy = doodad.getY() - y;
+							final float distance = (dx * dx) + (dy * dy);
+							if (distance > (radius * radius)) {
+								continue;
+							}
+							if (!nearestOnly) {
+								doodad.playNamedAnimation(animation);
+							}
+							else if (distance < nearestDistance) {
+								nearest = doodad;
+								nearestDistance = distance;
+							}
+						}
+						if (nearest != null) {
+							nearest.playNamedAnimation(animation);
+						}
+						return null;
+					});
 			jassProgramVisitor.getJassNativeManager().createNative("UnitWakeUp",
 					(arguments, globalScope, triggerScope) -> {
 						final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
@@ -5540,9 +5743,21 @@ public class Jass2 {
 						return BooleanJassValue.of((whichUnit != null) && flag);
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("SetAltMinimapIcon",
-					(arguments, globalScope, triggerScope) -> null);
+					(arguments, globalScope, triggerScope) -> {
+						// warsmash-nx: was a no-op; the Durotar zones mark their entrances with it
+						final String path = nullable(arguments, 0, StringJassValueVisitor.getInstance());
+						CommonEnvironment.this.simulation.setAltMinimapIconPath(path);
+						return null;
+					});
 			jassProgramVisitor.getJassNativeManager().createNative("UnitSetUsesAltIcon",
-					(arguments, globalScope, triggerScope) -> null);
+					(arguments, globalScope, triggerScope) -> {
+						final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+						final boolean flag = arguments.get(1).visit(BooleanJassValueVisitor.getInstance());
+						if (whichUnit != null) {
+							whichUnit.setUsesAltMinimapIcon(flag);
+						}
+						return null;
+					});
 			jassProgramVisitor.getJassNativeManager().createNative("UnitResetCooldown",
 					(arguments, globalScope, triggerScope) -> {
 						final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
@@ -5552,11 +5767,39 @@ public class Jass2 {
 						return null;
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("SetDestructableAnimationSpeed",
-					(arguments, globalScope, triggerScope) -> null);
+					(arguments, globalScope, triggerScope) -> {
+						// warsmash-nx: was a no-op (SetDestAnimationSpeedPercent, as SetUnitTimeScale)
+						final CDestructable whichDestructable = nullable(arguments, 0,
+								ObjectJassValueVisitor.getInstance());
+						final float speed = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
+						final RenderDestructable renderPeer = whichDestructable == null ? null
+								: war3MapViewer.getRenderPeer(whichDestructable);
+						if ((renderPeer != null) && (renderPeer.instance instanceof com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance)) {
+							((com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance) renderPeer.instance).setAnimationSpeed(speed);
+						}
+						return null;
+					});
 			jassProgramVisitor.getJassNativeManager().createNative("QueueDestructableAnimation",
 					(arguments, globalScope, triggerScope) -> null);
 			jassProgramVisitor.getJassNativeManager().createNative("ShowDestructable",
-					(arguments, globalScope, triggerScope) -> null);
+					(arguments, globalScope, triggerScope) -> {
+						// warsmash-nx: was a no-op; the Founding of Durotar hides Samuro's explosives until he
+						// reaches each spot. Only the model: its pathing stays as it is.
+						final CDestructable whichDestructable = nullable(arguments, 0,
+								ObjectJassValueVisitor.getInstance());
+						final boolean flag = arguments.get(1).visit(BooleanJassValueVisitor.getInstance());
+						final RenderDestructable renderPeer = whichDestructable == null ? null
+								: war3MapViewer.getRenderPeer(whichDestructable);
+						if (renderPeer != null) {
+							if (flag) {
+								renderPeer.instance.show();
+							}
+							else {
+								renderPeer.instance.hide();
+							}
+						}
+						return null;
+					});
 			jassProgramVisitor.getJassNativeManager().createNative("GetDestructableOccluderHeight",
 					(arguments, globalScope, triggerScope) -> {
 						final CDestructable dest = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
@@ -5586,7 +5829,15 @@ public class Jass2 {
 						return null;
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("GetEventDamage",
-					(arguments, globalScope, triggerScope) -> RealJassValue.ZERO);
+					(arguments, globalScope, triggerScope) -> (triggerScope instanceof CommonTriggerExecutionScope)
+							? RealJassValue.of(((CommonTriggerExecutionScope) triggerScope).getEventDamage())
+							: RealJassValue.ZERO);
+			// warsmash-nx: was unregistered (EVENT_UNIT_DAMAGED's attacker)
+			jassProgramVisitor.getJassNativeManager().createNative("GetEventDamageSource",
+					(arguments, globalScope, triggerScope) -> new HandleJassValue(unitType,
+							(triggerScope instanceof CommonTriggerExecutionScope)
+									? ((CommonTriggerExecutionScope) triggerScope).getEventDamageSource()
+									: null));
 			jassProgramVisitor.getJassNativeManager().createNative("IsUnitIdType",
 					(arguments, globalScope, triggerScope) -> {
 						final int unitId = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
@@ -7192,7 +7443,16 @@ public class Jass2 {
 			// show-flags and per-row colors have nothing to apply to yet.
 			final JassFunction ignoredLeaderboardStyling = (arguments, globalScope, triggerScope) -> null;
 			jassProgramVisitor.getJassNativeManager().createNative("LeaderboardSetStyle",
-					ignoredLeaderboardStyling);
+					(arguments, globalScope, triggerScope) -> {
+						final CLeaderboard board = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+						if (board != null) {
+							board.setStyle(arguments.get(1).visit(BooleanJassValueVisitor.getInstance()),
+									arguments.get(2).visit(BooleanJassValueVisitor.getInstance()),
+									arguments.get(3).visit(BooleanJassValueVisitor.getInstance()),
+									arguments.get(4).visit(BooleanJassValueVisitor.getInstance()));
+						}
+						return null;
+					});
 			jassProgramVisitor.getJassNativeManager().createNative("LeaderboardSetItemStyle",
 					ignoredLeaderboardStyling);
 			jassProgramVisitor.getJassNativeManager().createNative("LeaderboardSetLabelColor",
@@ -7656,7 +7916,15 @@ public class Jass2 {
 						return null;
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("PauseCompAI",
-					(arguments, globalScope, triggerScope) -> null);
+					(arguments, globalScope, triggerScope) -> {
+						// warsmash-nx: was a no-op; PauseAllUnitsBJ pauses the computer players for cinematics
+						final CPlayerJass player = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+						if (player != null) {
+							CommonEnvironment.this.simulation.setAiPaused(player.getId(),
+									arguments.get(1).visit(BooleanJassValueVisitor.getInstance()));
+						}
+						return null;
+					});
 			jassProgramVisitor.getJassNativeManager().createNative("GetAIDifficulty",
 					(arguments, globalScope, triggerScope) -> IntegerJassValue.ZERO);
 			jassProgramVisitor.getJassNativeManager().createNative("RemoveGuardPosition",

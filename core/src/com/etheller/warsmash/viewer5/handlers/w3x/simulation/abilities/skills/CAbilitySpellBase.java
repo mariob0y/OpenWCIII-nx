@@ -185,6 +185,23 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 		return this.targetsAllowed;
 	}
 
+	/**
+	 * warsmash-nx: an instant item use (scroll, potion), for checkBeforeQueue: in Warcraft III it takes effect
+	 * at once and does not replace the hero's current order. Returns false when used (the inventory then uses
+	 * the charge), true when still on cooldown (the order goes on and reports it, using no charge).
+	 */
+	protected boolean useInstantlyFromItem(final CSimulation game, final CUnit caster) {
+		if (getCooldownRemaining(game, caster) > 0) {
+			return true;
+		}
+		doEffect(game, caster, null);
+		if (!War3ID.NONE.equals(getCooldownId())) {
+			caster.beginCooldown(game, getCooldownId(), getCooldown());
+		}
+		game.unitSoundEffectEvent(caster, getAlias());
+		return false;
+	}
+
 	public float getCooldownRemaining(final CSimulation game, final CUnit caster) {
 		return getCooldownRemaining(game, caster, getCooldownId());
 	}

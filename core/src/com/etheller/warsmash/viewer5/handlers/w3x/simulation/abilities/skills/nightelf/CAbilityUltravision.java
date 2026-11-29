@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf;
 
+import com.etheller.warsmash.util.JavaCompat;
 import java.util.List;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
@@ -19,7 +20,9 @@ public final class CAbilityUltravision extends CAbilityPassiveSpellBase {
 
     @Override
     public void populateData(final GameObject ability, final int level) {
-        this.requirements = CUnitData.parseRequirements(ability.getFieldAsList("Requires"),
+        // warsmash-nx: creep / item copies (ACcy, ACdm, AIcm, ...) have checkDep 0 and need no research
+		this.requirements = ability.getFieldAsInteger("checkDep", 0) == 0 ? JavaCompat.listOf()
+				: CUnitData.parseRequirements(ability.getFieldAsList("Requires"),
                 ability.getFieldAsList("Requiresamount"));
     }
 

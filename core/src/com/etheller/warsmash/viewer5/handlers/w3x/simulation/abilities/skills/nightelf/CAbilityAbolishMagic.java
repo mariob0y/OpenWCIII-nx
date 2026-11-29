@@ -50,7 +50,9 @@ public final class CAbilityAbolishMagic extends CAbilityTargetSpellBase implemen
 	@Override
 	public void populateData(final GameObject definition, final int level) {
 		this.summonDamage = definition.getFieldAsFloat(AbilityFields.DATA_B + level, 0);
-		this.requirements = CUnitData.parseRequirements(definition.getFieldAsList("Requires"),
+		// warsmash-nx: creep / item copies (ACcy, ACdm, AIcm, ...) have checkDep 0 and need no research
+		this.requirements = definition.getFieldAsInteger("checkDep", 0) == 0 ? JavaCompat.listOf()
+				: CUnitData.parseRequirements(definition.getFieldAsList("Requires"),
 				definition.getFieldAsList("Requiresamount"));
 		if (getTargetsAllowed().isEmpty()) {
 			getTargetsAllowed().addAll(CTargetType.parseTargetTypeSet(definition.getFieldAsList(AbilityFields.TARGETS_ALLOWED)));

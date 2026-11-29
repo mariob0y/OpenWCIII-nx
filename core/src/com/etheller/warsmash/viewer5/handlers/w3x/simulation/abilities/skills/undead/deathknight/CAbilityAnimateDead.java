@@ -28,6 +28,9 @@ public final class CAbilityAnimateDead extends CAbilityNoTargetSpellBase {
 	private int corpseCount;
 	private float area;
 	private boolean invulnerable;
+	// warsmash-nx: the raised units' buff from the data (BUan), so GetUnitAbilityLevel(u, 'BUan') sees it
+	private War3ID buffId = DEFAULT_BUFF;
+	private static final War3ID DEFAULT_BUFF = War3ID.fromString("BUan");
 
 	public CAbilityAnimateDead(final int handleId, final War3ID alias, final int orderId) {
 		super(handleId, alias);
@@ -44,6 +47,8 @@ public final class CAbilityAnimateDead extends CAbilityNoTargetSpellBase {
 		this.corpseCount = ability.getFieldAsInteger("DataA" + level, 0);
 		this.area = ability.getFieldAsFloat("Area" + level, 0);
 		this.invulnerable = ability.getFieldAsInteger("DataB" + level, 0) != 0;
+		final String buff = ability.getField("BuffID" + level);
+		this.buffId = (buff != null) && (buff.length() == 4) ? War3ID.fromString(buff) : DEFAULT_BUFF;
 		if (!getTargetsAllowed().contains(CTargetType.DEAD)) {
 			final var targets = CTargetType.parseTargetTypeSet(ability.getFieldAsList("targs"));
 			if (!targets.isEmpty()) setTargetsAllowed(targets);
@@ -79,6 +84,16 @@ public final class CAbilityAnimateDead extends CAbilityNoTargetSpellBase {
 				.thenComparingDouble(caster::distanceSquaredNoCollision).thenComparingInt(CUnit::getHandleId);
 		final List<CUnit> ordered = new ArrayList<>(corpses);
 		Collections.sort(ordered, strongest);
+		if (System.getenv("NX_DEBUG") != null) {
+			// warsmash-nx, PC tests only: what the spell found (never set on the console)
+			final int[] all = { 0 };
+			game.getWorldCollision().enumCorpsesInRange(caster.getX(), caster.getY(), this.area, corpse -> {
+				all[0]++;
+				return false;
+			});
+			System.err.println("NXTEST animate dead " + getAlias() + ": " + all[0] + " corpses within " + this.area
+					+ ", " + ordered.size() + " raisable, raising up to " + this.corpseCount);
+		}
 		for (final CUnit corpse : ordered.subList(0, Math.max(0, Math.min(this.corpseCount, ordered.size())))) {
 			final CUnit raised = game.createUnit(corpse.getTypeId(), caster.getPlayerIndex(), corpse.getX(), corpse.getY(),
 					corpse.getFacing());
@@ -89,7 +104,7 @@ public final class CAbilityAnimateDead extends CAbilityNoTargetSpellBase {
 			raised.setRaisable(false);
 			raised.setDecays(false);
 			raised.setInvulnerable(this.invulnerable);
-			raised.add(game, new CBuffTimedLife(game.getHandleIdAllocator().createId(), getAlias(), getDuration(), true));
+			raised.add(game, new CBuffTimedLife(game.getHandleIdAllocator().createId(), this.buffId, getDuration(), true));
 			raised.setPointAndCheckUnstuck(raised.getX(), raised.getY(), game);
 			game.createTemporarySpellEffectOnUnit(raised, getAlias(), CEffectType.SPECIAL);
 		}

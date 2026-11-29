@@ -25,6 +25,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringE
 public final class CAbilitySellItems extends AbstractCAbility {
 	private final List<War3ID> itemsSold;
 	private final CShopStock itemStock = new CShopStock();
+	private int typeSlots = -1;
 
 	public CAbilitySellItems(final int handleId, final List<War3ID> itemsSold) {
 		super(handleId, War3ID.fromString("Asei"));
@@ -36,10 +37,29 @@ public final class CAbilitySellItems extends AbstractCAbility {
 	}
 
 	public void addItemToStock(final War3ID itemId, final int currentStock, final int stockMax) {
+		addItemToStock(itemId, currentStock, stockMax, -1);
+	}
+
+	/**
+	 * warsmash-nx: AddItemToStock with WC3's limit on item types (SetItemTypeSlots / SetAllItemTypeSlots, -1 =
+	 * none). A full shop takes no new type: Blizzard.j's marketplace restock (every 30 s, InitNeutralBuildings)
+	 * fills the 11 slots, and only a purchase (RemovePurchasedItem) frees one.
+	 */
+	public void addItemToStock(final War3ID itemId, final int currentStock, final int stockMax,
+			final int defaultTypeSlots) {
+		final int slots = this.typeSlots >= 0 ? this.typeSlots : defaultTypeSlots;
+		if (!this.itemsSold.contains(itemId) && (slots >= 0) && (this.itemsSold.size() >= slots)) {
+			return;
+		}
 		if (!this.itemsSold.contains(itemId)) {
 			this.itemsSold.add(itemId);
 		}
 		this.itemStock.set(itemId, currentStock, stockMax);
+	}
+
+	/** warsmash-nx: SetItemTypeSlots (-1 = the game's SetAllItemTypeSlots). */
+	public void setTypeSlots(final int typeSlots) {
+		this.typeSlots = typeSlots;
 	}
 
 	public void removeItemFromStock(final War3ID itemId) {

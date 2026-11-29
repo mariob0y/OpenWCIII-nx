@@ -49,7 +49,7 @@ endfunction
 function nx3_mid takes nothing returns nothing
     call NxLog("NXTEST breaker order " + OrderId2String(GetUnitCurrentOrder(nx3_breaker)) + ", demolisher order " + OrderId2String(GetUnitCurrentOrder(nx3_demo)) + " farm " + I2S(R2I(GetWidgetLife(nx3_farm))))
     call NxLog("NXTEST cyclone on tauren: level " + I2S(GetUnitAbilityLevel(nx3_tauren, 'Bcyc')) + " life " + I2S(R2I(GetWidgetLife(nx3_tauren))))
-    call NxLog("NXTEST earthquake slow on footman: " + I2S(GetUnitAbilityLevel(nx3_foe[0], 'BOeq')) + " speed " + R2S(GetUnitMoveSpeed(nx3_foe[0])))
+    call NxLog("NXTEST earthquake slow on footman: " + I2S(GetUnitAbilityLevel(nx3_foe[0], 'BOeq')) + " speed " + R2S(GetUnitMoveSpeed(nx3_foe[0])) + " (expect 0 and 270: the quake is on the tower, far away)")
     call NxLog("NXTEST thrall far sight cooldown " + R2S(BlzGetUnitAbilityCooldownRemaining(nx3_thrall, 'AOfs')) + " far sight: point visible " + nx3_b2s(IsVisibleToPlayer(nx3_x + 1500, nx3_y, Player(0))))
     call NxLog("NXTEST mid foes:" + nx3_lives() + " tower " + I2S(R2I(GetWidgetLife(nx3_tower))))
     call TimerStart(CreateTimer(), 10.0, false, function nx3_end)

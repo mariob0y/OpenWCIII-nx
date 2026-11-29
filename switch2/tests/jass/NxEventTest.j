@@ -29,7 +29,7 @@ function nxe_onGold takes nothing returns nothing
 endfunction
 
 function nxe_check takes nothing returns nothing
-    call NxLog("NXTEST in-range fired " + I2S(nxe_inRange) + " times (expect 1), gold event fired " + I2S(nxe_gold) + " times (expect 2), gold now " + I2S(GetPlayerState(Player(5), PLAYER_STATE_RESOURCE_GOLD)))
+    call NxLog("NXTEST in-range fired " + I2S(nxe_inRange) + " times (expect 1), gold event fired " + I2S(nxe_gold) + " times (expect 1: not on registration, once on 500 -> 300), gold now " + I2S(GetPlayerState(Player(5), PLAYER_STATE_RESOURCE_GOLD)))
     call NxLog("NXTEST leaderboard label '" + LeaderboardGetLabelText(nxe_lb) + "' has player 0: " + I2S(LeaderboardGetPlayerIndex(nxe_lb, Player(0))) + " items " + I2S(LeaderboardGetItemCount(nxe_lb)))
     call NxLog("NXTEST done")
 endfunction

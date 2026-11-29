@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item;
 
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
@@ -21,6 +22,7 @@ public class CAbilityItemManaRegain extends AbstractGenericSingleIconNoSmartActi
 	public static final War3ID CODE = War3ID.fromString("AIma");
 	private final int manaToRegain;
 	private final float cooldown;
+	private CItem item;
 
 	public CAbilityItemManaRegain(final int handleId, final War3ID code, final War3ID alias, final int manaToRegain,
 			final float cooldown) {
@@ -55,9 +57,9 @@ public class CAbilityItemManaRegain extends AbstractGenericSingleIconNoSmartActi
 	@Override
 	protected void innerCheckCanUse(final CSimulation game, final CUnit unit, final int orderId,
 			final AbilityActivationReceiver receiver) {
-		final float cooldownRemaining = CAbilitySpellBase.getCooldownRemaining(game, unit, CODE);
+		final float cooldownRemaining = CAbilitySpellBase.getCooldownRemaining(game, unit, cooldownId());
 		if (cooldownRemaining > 0) {
-			final float cooldownLengthDisplay = unit.getCooldownLengthDisplayTicks(game, CODE)
+			final float cooldownLengthDisplay = unit.getCooldownLengthDisplayTicks(game, cooldownId())
 					* WarsmashConstants.SIMULATION_STEP_TIME;
 			receiver.cooldownNotYetReady(cooldownRemaining, cooldownLengthDisplay);
 		}
@@ -77,6 +79,32 @@ public class CAbilityItemManaRegain extends AbstractGenericSingleIconNoSmartActi
 	@Override
 	public boolean isToggleOn() {
 		return false;
+	}
+
+	/**
+	 * warsmash-nx: the item's cooldown group (potions and scrolls of one group share a cooldown, an item
+	 * that ignores cooldowns has none), as CAbilitySpellBase.getCooldownId; the ability code without an item.
+	 */
+	private War3ID cooldownId() {
+		if (this.item != null) {
+			if (this.item.getItemType().isIgnoreCooldown()) {
+				return War3ID.NONE;
+			}
+			if (this.item.getItemType().getCooldownGroup() != null) {
+				return this.item.getItemType().getCooldownGroup();
+			}
+		}
+		return CODE;
+	}
+
+	@Override
+	public void setItemAbility(final CItem item, final int slot) {
+		this.item = item;
+	}
+
+	@Override
+	public CItem getItem() {
+		return this.item;
 	}
 
 	@Override
@@ -105,7 +133,9 @@ public class CAbilityItemManaRegain extends AbstractGenericSingleIconNoSmartActi
 		if ((target == null) && (orderId == getBaseOrderId())) {
 			caster.restoreMana(game, this.manaToRegain);
 			game.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
-			caster.beginCooldown(game, CODE, cooldown);
+			if (!War3ID.NONE.equals(cooldownId())) {
+				caster.beginCooldown(game, cooldownId(), cooldown);
+			}
 			return false;
 		}
 		return super.checkBeforeQueue(game, caster, orderId, target);

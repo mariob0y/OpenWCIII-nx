@@ -32,6 +32,35 @@ public class MeleeUIMinimap {
 	private final Texture whitePixelTexture;
 	private final Texture[] specialIcons;
 	private final List<RenderUnit> specialUnitsScratch = new ArrayList<>();
+	// warsmash-nx: SetAltMinimapIcon's texture, loaded on first use (UnitSetUsesAltIcon units)
+	private com.etheller.warsmash.datasources.DataSource iconSource;
+	private String altIconPath;
+	private Texture altIconTexture;
+
+	public void setIconSource(final com.etheller.warsmash.datasources.DataSource iconSource) {
+		this.iconSource = iconSource;
+	}
+
+	/** The map's alternate minimap icon (SetAltMinimapIcon), or null when none is set or it is missing. */
+	private Texture altIcon(final CSimulation game) {
+		final String path = game.getAltMinimapIconPath();
+		if ((path == null) || path.isEmpty() || (this.iconSource == null)) {
+			return null;
+		}
+		if (!path.equals(this.altIconPath)) {
+			this.altIconPath = path;
+			Texture texture = null;
+			try {
+				texture = com.etheller.warsmash.util.ImageUtils.getAnyExtensionTexture(this.iconSource,
+						path.toLowerCase(java.util.Locale.US).endsWith(".blp") ? path : path + ".blp");
+			}
+			catch (final RuntimeException missing) {
+				System.err.println("Alternate minimap icon missing: " + path);
+			}
+			this.altIconTexture = texture;
+		}
+		return this.altIconTexture;
+	}
 	private float heroAlpha = 0.90f;
 	private byte polarity = -1;
 	private boolean visible = true;
@@ -185,7 +214,8 @@ public class MeleeUIMinimap {
 			final CUnit simUnit = unit.getSimulationUnit();
 			if (!simUnit.isHidden() && !simUnit.isNxLocust() && !simUnit.isDead() && simUnit.isVisible(game, localPlayerId)) {
 				if ((simUnit.getGoldMineData() != null) || (simUnit.getOverlayedGoldMineData() != null)
-						|| simUnit.getUnitType().isNeutralBuildingShowMinimapIcon() || simUnit.isHero()) {
+						|| simUnit.getUnitType().isNeutralBuildingShowMinimapIcon() || simUnit.isHero()
+						|| (simUnit.isUsesAltMinimapIcon() && (altIcon(game) != null))) {
 					specialUnits.add(unit);
 					continue;
 				}
@@ -210,7 +240,11 @@ public class MeleeUIMinimap {
 			batch.setColor(1, 1, 1, 1);
 			final Texture minimapIcon;
 			final int dimensions;
-			if (simUnit.getGoldMineData() != null) {
+			if (simUnit.isUsesAltMinimapIcon() && (altIcon(game) != null)) {
+				minimapIcon = altIcon(game);
+				dimensions = 21;
+			}
+			else if (simUnit.getGoldMineData() != null) {
 				minimapIcon = this.specialIcons[0];
 				dimensions = 21;
 			}

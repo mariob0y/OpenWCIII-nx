@@ -66,6 +66,8 @@ public class HeroBarUI {
 	private boolean shown = true;
 	private CUnit lastClickedHero;
 	private long lastClickMillis;
+	// warsmash-nx: the hero the D-pad last selected (padNextHero / padCentreHero)
+	private int padIndex = -1;
 
 	public HeroBarUI(final GameUI rootFrame, final Viewport uiViewport, final War3MapViewer war3MapViewer,
 			final UIFrame anchorBelow, final Listener listener) {
@@ -248,6 +250,35 @@ public class HeroBarUI {
 		this.lastClickedHero = doubleClick ? null : hero;
 		this.lastClickMillis = now;
 		this.listener.heroButtonClicked(hero, doubleClick);
+	}
+
+	/**
+	 * warsmash-nx, game pad (D-pad up during play): selects the next hero on the bar, wrapping round, as a
+	 * click on its button. False with no hero.
+	 */
+	public boolean padNextHero() {
+		final int count = Math.min(this.heroes.size(), MAX_BUTTONS);
+		if (count == 0) {
+			return false;
+		}
+		this.padIndex = (this.padIndex + 1) % count;
+		clicked(this.buttons[this.padIndex], com.badlogic.gdx.Input.Buttons.LEFT);
+		return true;
+	}
+
+	/** warsmash-nx, game pad (D-pad down during play): selects the pad's hero and centres the camera on it. */
+	public boolean padCentreHero() {
+		final int count = Math.min(this.heroes.size(), MAX_BUTTONS);
+		if (count == 0) {
+			return false;
+		}
+		this.padIndex = Math.min(this.padIndex, count - 1);
+		final CUnit hero = this.buttons[this.padIndex].hero;
+		if (hero == null) {
+			return false;
+		}
+		this.listener.heroButtonClicked(hero, true);
+		return true;
 	}
 
 	/** A hero hotkey (F1, F2, F3): the same as a left click on that button. */

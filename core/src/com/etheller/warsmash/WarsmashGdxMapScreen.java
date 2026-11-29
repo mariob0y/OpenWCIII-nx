@@ -501,6 +501,7 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen {
 		if (shot != null) {
 			final com.badlogic.gdx.graphics.Pixmap pixmap = com.badlogic.gdx.utils.ScreenUtils.getFrameBufferPixmap(0, 0,
 					Gdx.graphics.getBackBufferWidth(), Gdx.graphics.getBackBufferHeight());
+			com.etheller.warsmash.parsers.jass.NxCampaignNatives.flipRows(pixmap);
 			com.badlogic.gdx.graphics.PixmapIO.writePNG(Gdx.files.local(shot), pixmap);
 			pixmap.dispose();
 			System.err.println("NXDEBUG saved " + shot);
