@@ -540,10 +540,14 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		// Java 8 form of a record (the console build cannot transpile records).
 		private final MovieBackend.Video video;
 		private final MovieBackend.Audio audio;
+		// warsmash-nx: the 1.30+ data's captions (Movies\captions\<name>.srt), or null
+		private final MovieCaptions captions;
 
-		private MissionMovie(final MovieBackend.Video video, final MovieBackend.Audio audio) {
+		private MissionMovie(final MovieBackend.Video video, final MovieBackend.Audio audio,
+				final MovieCaptions captions) {
 			this.video = video;
 			this.audio = audio;
+			this.captions = captions;
 		}
 
 		public MovieBackend.Video video() {
@@ -552,6 +556,10 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 
 		public MovieBackend.Audio audio() {
 			return this.audio;
+		}
+
+		public MovieCaptions captions() {
+			return this.captions;
 		}
 
 		@Override
@@ -588,6 +596,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 	private final Matrix4 savedMovieProjection = new Matrix4();
 	private float movieClock;
 	private float movieNextFrameTime;
+	private MovieCaptionOverlay movieCaptionOverlay;
 	private final List<com.etheller.warsmash.viewer5.handlers.w3x.simulation.quest.CQuest> registeredQuests = new ArrayList<>();
 	private com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.QuestDialogUI questDialogUI;
 	private boolean questDialogPausedGame;
@@ -2761,6 +2770,17 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		batch.setProjectionMatrix(this.movieProjection.setToOrtho2D(0, 0, screenWidth, screenHeight));
 		// The decoder's first row belongs at the top of the screen.
 		batch.draw(this.movieTexture, drawX, drawY, drawWidth, drawHeight, 0, 1, 1, 0);
+		// warsmash-nx: captions on the movie clock (the soundtrack starts with the first frame), when the
+		// Subtitles option or ForceCinematicSubtitles allows them
+		final MovieCaptions captions = movie.captions();
+		if ((captions != null) && (this.subtitleDisplayOverride || this.cinematicSubtitlesEnabled)
+				&& (this.movieNextFrameTime > 0)) {
+			if (this.movieCaptionOverlay == null) {
+				this.movieCaptionOverlay = new MovieCaptionOverlay(this.rootFrame.getFontGenerator());
+			}
+			this.movieCaptionOverlay.draw(batch, captions.textAt(this.movieClock), drawX, drawY, drawWidth,
+					drawHeight, screenHeight);
+		}
 		batch.setProjectionMatrix(this.savedMovieProjection);
 		this.uiViewport.apply();
 	}
@@ -7221,7 +7241,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		final java.io.File movieFile = opened.file;
 		this.movieClock = 0f;
 		this.movieNextFrameTime = 0f;
-		this.movieSession = new MissionMovie(session, opened.audio);
+		this.movieSession = new MissionMovie(session, opened.audio, opened.captions);
 		setCinematicAudio(true);
 		if (this.cinematicSpeakerText != null) {
 			this.rootFrame.setText(this.cinematicSpeakerText, "");

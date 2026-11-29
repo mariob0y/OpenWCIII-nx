@@ -13,6 +13,7 @@ import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.math.Matrix4;
 import com.etheller.warsmash.WarsmashGdxMultiScreenGame;
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.parsers.fdf.FontGeneratorHolder;
 
 /** A menu movie owns its decoder and returns to the same campaign menu on exit. */
 public final class CampaignMovieScreen extends ScreenAdapter {
@@ -20,6 +21,8 @@ public final class CampaignMovieScreen extends ScreenAdapter {
     private final Screen returnScreen;
     private final MovieBackend.Video session;
     private final MovieBackend.Audio audio;
+    private final MovieCaptions captions;
+    private final MovieCaptionOverlay captionOverlay;
     private final Matrix4 projection = new Matrix4();
     private SpriteBatch batch;
     private Pixmap pixels;
@@ -29,18 +32,24 @@ public final class CampaignMovieScreen extends ScreenAdapter {
     private boolean hasFrame;
     private boolean closed;
 
-    public static CampaignMovieScreen open(WarsmashGdxMultiScreenGame game, DataSource source, String path)
-            throws IOException {
-        // warsmash-nx: the decoder is the platform's (MovieBackend); 1.30+ soundtracks are found beside the movie
+    /** {@code fonts} draws the captions (the menu's MasterFont); null shows none. */
+    public static CampaignMovieScreen open(WarsmashGdxMultiScreenGame game, DataSource source, String path,
+            FontGeneratorHolder fonts) throws IOException {
+        // warsmash-nx: the decoder is the platform's (MovieBackend); 1.30+ soundtracks and captions are found
+        // beside the movie
         final MovieBackend.Movie movie = MovieBackend.open(source, path);
-        return new CampaignMovieScreen(game, movie.video, movie.audio);
+        final boolean showCaptions = (fonts != null) && OptionsSettingsStore.get().isSubtitles();
+        return new CampaignMovieScreen(game, movie.video, movie.audio, showCaptions ? movie.captions : null, fonts);
     }
 
-    private CampaignMovieScreen(WarsmashGdxMultiScreenGame game, MovieBackend.Video session, MovieBackend.Audio audio) {
+    private CampaignMovieScreen(WarsmashGdxMultiScreenGame game, MovieBackend.Video session, MovieBackend.Audio audio,
+            MovieCaptions captions, FontGeneratorHolder fonts) {
         this.game = game;
         this.returnScreen = game.getScreen();
         this.session = session;
         this.audio = audio;
+        this.captions = captions;
+        this.captionOverlay = captions == null ? null : new MovieCaptionOverlay(fonts);
     }
 
     @Override public void show() {
@@ -85,6 +94,10 @@ public final class CampaignMovieScreen extends ScreenAdapter {
             batch.begin();
             // Decoder rows start at the top; the lower screen edge samples v=1.
             batch.draw(texture, (width - w) / 2, (height - h) / 2, w, h, 0, 1, 1, 0);
+            if (captions != null) {
+                // warsmash-nx: on the movie clock; the soundtrack starts with the first frame
+                captionOverlay.draw(batch, captions.textAt(elapsed), (width - w) / 2, (height - h) / 2, w, h, height);
+            }
             batch.end();
         }
     }

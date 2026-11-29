@@ -3528,7 +3528,7 @@ public class MenuUI {
 		}
 		try {
 			this.screenManager.setScreen(CampaignMovieScreen.open(this.screenManager, this.dataSource,
-					cinematic.getMapFilename()));
+					cinematic.getMapFilename(), this.rootFrame.getFontGenerator()));
 		}
 		catch (IOException | RuntimeException e) {
 			this.dialog.showError(e.getMessage(), null);
