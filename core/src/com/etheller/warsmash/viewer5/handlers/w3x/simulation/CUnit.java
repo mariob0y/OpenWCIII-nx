@@ -2056,6 +2056,12 @@ public class CUnit extends CWidget implements com.etheller.interpreter.ast.value
 			}
 		}
 		else {
+			if (isBuilding()) {
+				if (this.neutralHostileAlert == null) {
+					this.neutralHostileAlert = new CNeutralHostileAlert(game);
+				}
+				this.neutralHostileAlert.update(game, this);
+			}
 			if (!this.paused && !this.frozenBuilding && !this.unsummoning) {
 				if ((this.rallyPoint != this) && (this.rallyPoint instanceof CUnit)
 						&& ((CUnit) this.rallyPoint).isDead()) {
@@ -3161,6 +3167,23 @@ public class CUnit extends CWidget implements com.etheller.interpreter.ast.value
 		return allow;
 	}
 
+	/**
+	 * EVENT_UNIT_DAMAGED for 0 with no hit behind it: life, listeners and retaliation untouched (Neutral Hostile's
+	 * structure alert, parity suite hostile_zero_damage).
+	 */
+	void fireZeroDamageEvent(final CUnit source) {
+		if (isInvulnerable()) {
+			return;
+		}
+		final List<CWidgetEvent> damagedEvents = getEventList(JassGameEventsWar3.EVENT_UNIT_DAMAGED);
+		if (damagedEvents != null) {
+			for (final CWidgetEvent event : new ArrayList<>(damagedEvents)) {
+				event.fire(this, CommonTriggerExecutionScope.unitDamagedScope(JassGameEventsWar3.EVENT_UNIT_DAMAGED,
+						event.getTrigger(), this, source, 0f));
+			}
+		}
+	}
+
 	@Override
 	public float damage(final CSimulation simulation, final CUnit source, final boolean isAttack,
 			final boolean isRanged, final CAttackType attackType, final CDamageType damageType,
@@ -3689,6 +3712,20 @@ public class CUnit extends CWidget implements com.etheller.interpreter.ast.value
 		return canBeTargetedBy(simulation, source, targeted, targetsAllowed, receiver);
 	}
 
+	/**
+	 * A target list naming only kinds of non-units (trees, debris, items, walls...) and no kind of unit: a unit
+	 * never matches it. A ghoul's second weapon (targs "tree", for its lumber) never hits a unit (parity suite
+	 * empty_slot_combat: a computer player's ghoul next to a gargoyle leaves it at full life in retail; ours hit
+	 * it for 1 a swing).
+	 */
+	private static boolean targetsOnlyNonUnits(final EnumSet<CTargetType> targetsAllowed) {
+		final boolean nonUnitKind = targetsAllowed.contains(CTargetType.TREE)
+				|| targetsAllowed.contains(CTargetType.DEBRIS) || targetsAllowed.contains(CTargetType.ITEM)
+				|| targetsAllowed.contains(CTargetType.WALL) || targetsAllowed.contains(CTargetType.BRIDGE)
+				|| targetsAllowed.contains(CTargetType.DECORATION) || targetsAllowed.contains(CTargetType.TERRAIN);
+		return nonUnitKind && !targetsAllowed.contains(CTargetType.WARD);
+	}
+
 	public boolean isWebbed() {
 		return this.webbed;
 	}
@@ -3725,7 +3762,8 @@ public class CUnit extends CWidget implements com.etheller.interpreter.ast.value
 				&& targetsAllowed.contains(CTargetType.GROUND)
 				&& JavaCompat.allMatch(targetTypes, type -> type == CTargetType.AIR || targetsAllowed.contains(type));
 		if (groundedBySnare || targetsAllowed.containsAll(targetTypes) || (!targetsAllowed.contains(CTargetType.GROUND)
-				&& !targetsAllowed.contains(CTargetType.STRUCTURE) && !targetsAllowed.contains(CTargetType.AIR))) {
+				&& !targetsAllowed.contains(CTargetType.STRUCTURE) && !targetsAllowed.contains(CTargetType.AIR)
+				&& !targetsOnlyNonUnits(targetsAllowed))) {
 			final int sourcePlayerIndex = source.getPlayerIndex();
 			final CPlayer sourcePlayer = simulation.getPlayer(sourcePlayerIndex);
 			final boolean passive = sourcePlayer.hasAlliance(this.playerIndex, CAllianceType.PASSIVE);
@@ -4454,6 +4492,7 @@ public class CUnit extends CWidget implements com.etheller.interpreter.ast.value
 	 * searches (spells, auto-acquire, GroupEnumUnitsInRange/InRect) skip it; player/type lists still have it.
 	 */
 	private boolean nxLocust;
+	private CNeutralHostileAlert neutralHostileAlert;
 
 	/** The game tick the unit died on (later death phases move it on; 0 while alive). */
 	public int getDeathTurnTick() {

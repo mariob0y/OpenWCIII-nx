@@ -32,6 +32,14 @@ final class MicroTestSpecsExtended {
 		put(specs, aiAndEconomy());
 		put(specs, campaignNatives());
 		put(specs, auraMoveSpeed());
+		put(specs, aiEntangle());
+		put(specs, aiEntangleCampaign());
+		put(specs, emptySlotCombat());
+		put(specs, pausedTarget());
+		put(specs, hostileZeroDamage());
+		put(specs, hostileAlertRules());
+		put(specs, entangleFarOrder());
+		put(specs, aiEntangleReach());
 		put(specs, playerSlots("player_slots", null, "Player slot layout of a Reign of Chaos (.w3m) map: neutral player indices, aliasing, death event registration"));
 		put(specs, playerSlots("player_slots_tft", MicroTestGenerator.defaultTftTemplateMap(),
 				"Player slot layout of a Frozen Throne (.w3x) map: neutral player indices, aliasing, death event registration"));
@@ -210,6 +218,752 @@ final class MicroTestSpecsExtended {
 				endfunction
 				""";
 		return spec("sleep_timing", "TriggerSleepAction durations against a running timer: a thread started during map initialization (the human01 intro waits) and one started later", body, null, 0);
+	}
+
+	// ------------------------------------------------------------------------------------------------
+	// ai_entangle: who entangles a gold mine next to a Tree of Life without being ordered to (campaign
+	// nightelf06: the AI players 5 and 11 own an entangled mine by 2 s, next to their corrupted trees)
+	// ------------------------------------------------------------------------------------------------
+	private static MicroTestSpec aiEntangle() {
+		final String body = """
+				// Pairs of a tree and a neutral gold mine (x, y: player 1's start location; no AI script runs):
+				// A: p1 Tree of Life, mine 500 above (map initialization), tree at (x - 1600, y)
+				// B: p1 corrupted Tree of Life, mine 500 above (map initialization), (x - 3200, y)
+				// G: p1 Tree of Ages, mine 500 above (map initialization), (x - 4800, y)
+				// D: p0 (the user) Tree of Life, mine 500 above (map initialization), (x - 1600, y - 1600)
+				// E: p1 Tree of Life, mine 500 above, made at 0.05 s, (x - 3200, y - 1600)
+				// F: p1 Tree of Life, mine 500 above, made at 4.05 s, (x - 4800, y - 1600)
+				// C1/C2/C3: p1 Trees of Life, mines 800/1100/1500 above (map initialization), (x - 1600/3200/4800, y - 4000)
+				// H/I: p1 Trees of Life, mines 500 above, made at 1.32 s and 2.79 s, sampled every 0.1 s (when the
+				//      entangling happens: a scan on a fixed period or a delay after each tree is made)
+				function PT_EntPair takes player p, integer tree, real x, real y, real d returns nothing
+				    local unit m = CreateUnit(Player(PLAYER_NEUTRAL_PASSIVE), 'ngol', x, y + d, 270.0)
+				    call SetResourceAmount(m, 10000)
+				    call CreateUnit(p, tree, x, y, 270.0)
+				    set m = null
+				endfunction
+
+				function PT_MainInit takes nothing returns nothing
+				    local real bx = GetStartLocationX(1)
+				    local real by = GetStartLocationY(1)
+				    call PT_EntPair(Player(1), 'etol', bx - 1600.0, by, 500.0)
+				    call PT_EntPair(Player(1), 'nctl', bx - 3200.0, by, 500.0)
+				    call PT_EntPair(Player(1), 'etoa', bx - 4800.0, by, 500.0)
+				    call PT_EntPair(Player(0), 'etol', bx - 1600.0, by - 1600.0, 500.0)
+				    call PT_EntPair(Player(1), 'etol', bx - 1600.0, by - 4000.0, 800.0)
+				    call PT_EntPair(Player(1), 'etol', bx - 3200.0, by - 4000.0, 1100.0)
+				    call PT_EntPair(Player(1), 'etol', bx - 4800.0, by - 4000.0, 1500.0)
+				endfunction
+
+				// owner of an entangled mine within 300 of (x, y), -1 if none; plus visible neutral mines there
+				function PT_EntState takes string tag, real x, real y returns nothing
+				    local group g = CreateGroup()
+				    local unit u
+				    local integer owner = -1
+				    local integer mines = 0
+				    call GroupEnumUnitsInRange(g, x, y, 300.0, null)
+				    loop
+				        set u = FirstOfGroup(g)
+				        exitwhen u == null
+				        call GroupRemoveUnit(g, u)
+				        if GetUnitTypeId(u) == 'egol' and GetWidgetLife(u) > 0.405 then
+				            set owner = GetPlayerId(GetOwningPlayer(u))
+				        elseif GetUnitTypeId(u) == 'ngol' and not IsUnitHidden(u) then
+				            set mines = mines + 1
+				        endif
+				    endloop
+				    call DestroyGroup(g)
+				    call PT_EqI(tag + "_egol_owner", owner)
+				    call PT_EqI(tag + "_ngol_visible", mines)
+				endfunction
+
+				function PT_EntTick takes nothing returns nothing
+				    local real bx = GetStartLocationX(1)
+				    local real by = GetStartLocationY(1)
+				    local string t = "t" + I2S(PT_n * 5) + "_"
+				    local group g = CreateGroup()
+				    local unit u
+				    local integer c = 0
+				    local integer p = 0
+				    set PT_n = PT_n + 1
+				    call PT_EntState(t + "A", bx - 1600.0, by + 500.0)
+				    call PT_EntState(t + "B", bx - 3200.0, by + 500.0)
+				    call PT_EntState(t + "G", bx - 4800.0, by + 500.0)
+				    call PT_EntState(t + "D", bx - 1600.0, by - 1100.0)
+				    call PT_EntState(t + "E", bx - 3200.0, by - 1100.0)
+				    if PT_n > 8 then
+				        call PT_EntState(t + "F", bx - 4800.0, by - 1100.0)
+				    endif
+				    call PT_EntState(t + "C1", bx - 1600.0, by - 3200.0)
+				    call PT_EntState(t + "C2", bx - 3200.0, by - 2900.0)
+				    call PT_EntState(t + "C3", bx - 4800.0, by - 2500.0)
+				    loop
+				        exitwhen p > 1
+				        call GroupEnumUnitsOfPlayer(g, Player(p), null)
+				        set c = 0
+				        loop
+				            set u = FirstOfGroup(g)
+				            exitwhen u == null
+				            call GroupRemoveUnit(g, u)
+				            if GetUnitTypeId(u) == 'egol' and GetWidgetLife(u) > 0.405 then
+				                set c = c + 1
+				            endif
+				        endloop
+				        call PT_EqI(t + "p" + I2S(p) + "_egol_total", c)
+				        set p = p + 1
+				    endloop
+				    call DestroyGroup(g)
+				endfunction
+
+				function PT_EntFast takes nothing returns nothing
+				    // sample k is taken 0.1 * k s after H is made
+				    set PT_phase = PT_phase + 1
+				    if PT_phase > 30 then
+				        return
+				    endif
+				    call PT_EntState("f" + I2S(PT_phase) + "_H", GetStartLocationX(1) - 1600.0, GetStartLocationY(1) - 5900.0)
+				    call PT_EntState("f" + I2S(PT_phase) + "_I", GetStartLocationX(1) - 3200.0, GetStartLocationY(1) - 5900.0)
+				endfunction
+
+				function PT_EntMakeH takes nothing returns nothing
+				    call PT_EntPair(Player(1), 'etol', GetStartLocationX(1) - 1600.0, GetStartLocationY(1) - 6400.0, 500.0)
+				    call TimerStart(CreateTimer(), 0.1, true, function PT_EntFast)
+				endfunction
+
+				function PT_EntMakeI takes nothing returns nothing
+				    call PT_EntPair(Player(1), 'etol', GetStartLocationX(1) - 3200.0, GetStartLocationY(1) - 6400.0, 500.0)
+				endfunction
+
+				function PT_EntLate takes nothing returns nothing
+				    call PT_EntPair(Player(1), 'etol', GetStartLocationX(1) - 4800.0, GetStartLocationY(1) - 1600.0, 500.0)
+				endfunction
+
+				function PT_Finish takes nothing returns nothing
+				    call PT_Flush()
+				endfunction
+
+				function PT_StartTest takes nothing returns nothing
+				    call PT_Meta("suite", "ai_entangle")
+				    set PT_n = 0
+				    call PT_EntPair(Player(1), 'etol', GetStartLocationX(1) - 3200.0, GetStartLocationY(1) - 1600.0, 500.0)
+				    call TimerStart(CreateTimer(), 4.0, false, function PT_EntLate)
+				    set PT_phase = 0
+				    call TimerStart(CreateTimer(), 1.27, false, function PT_EntMakeH)
+				    call TimerStart(CreateTimer(), 2.74, false, function PT_EntMakeI)
+				    call TimerStart(CreateTimer(), 0.5, true, function PT_EntTick)
+				    call TimerStart(CreateTimer(), 9.7, false, function PT_Finish)
+				endfunction
+				""";
+		return spec("ai_entangle", "Gold mines entangled without an order: Trees of Life of a computer player (no AI script) made during map initialization and later, a corrupted tree, a Tree of Ages, the user's tree, mines 500-1500 away (campaign nightelf06)", body, null, 0);
+	}
+
+	// ------------------------------------------------------------------------------------------------
+	// ai_entangle_campaign: a campaign AI entangles its town's mine, out of the reach of a computer player's own
+	// 0.5 s rule and with no wisps (campaign nightelf02: player 4's Tree of Ages, its only mine 779 away, owns an
+	// entangled mine about 0.5 s after the opening ends and the script starts n02_yellow.ai)
+	// ------------------------------------------------------------------------------------------------
+	private static MicroTestSpec aiEntangleCampaign() {
+		final String body = """
+				// p1's Tree of Ages on its start location, a mine 780 west of it, both made during map
+				// initialization, where StartCampaignAI(Player(1), "n02_yellow.ai") also runs, as in nightelf02.
+				function PT_MainInit takes nothing returns nothing
+				    local unit m = CreateUnit(Player(PLAYER_NEUTRAL_PASSIVE), 'ngol', GetStartLocationX(1) - 780.0, GetStartLocationY(1), 270.0)
+				    call SetResourceAmount(m, 10000)
+				    set PT_u1 = CreateUnit(Player(1), 'etoa', GetStartLocationX(1), GetStartLocationY(1), 270.0)
+				    call StartCampaignAI(Player(1), "n02_yellow.ai")
+				    set m = null
+				endfunction
+
+				// the mine: -1 none visible, 0 a visible neutral mine, else the entangled mine's life in percent of its
+				// maximum, plus 1000 when player 1 owns it
+				function PT_EacState takes real x, real y returns integer
+				    local group g = CreateGroup()
+				    local unit u
+				    local integer r = -1
+				    call GroupEnumUnitsInRange(g, x, y, 300.0, null)
+				    loop
+				        set u = FirstOfGroup(g)
+				        exitwhen u == null
+				        call GroupRemoveUnit(g, u)
+				        if GetUnitTypeId(u) == 'egol' and GetWidgetLife(u) > 0.405 then
+				            set r = R2I(100.0 * GetWidgetLife(u) / GetUnitState(u, UNIT_STATE_MAX_LIFE))
+				            if GetOwningPlayer(u) == Player(1) then
+				                set r = r + 1000
+				            endif
+				        elseif GetUnitTypeId(u) == 'ngol' and not IsUnitHidden(u) and r < 0 then
+				            set r = 0
+				        endif
+				    endloop
+				    call DestroyGroup(g)
+				    return r
+				endfunction
+
+				function PT_EacTick takes nothing returns nothing
+				    local string t = "t" + I2S(PT_n * 25)
+				    set PT_n = PT_n + 1
+				    call PT_EqI(t + "_mine", PT_EacState(GetStartLocationX(1) - 780.0, GetStartLocationY(1)))
+				    call PT_EqI(t + "_tree_order", GetUnitCurrentOrder(PT_u1))
+				endfunction
+
+				function PT_Finish takes nothing returns nothing
+				    call PT_Flush()
+				endfunction
+
+				function PT_StartTest takes nothing returns nothing
+				    call PT_Meta("suite", "ai_entangle_campaign")
+				    set PT_n = 0
+				    call TimerStart(CreateTimer(), 0.25, true, function PT_EacTick)
+				    call TimerStart(CreateTimer(), 14.0, false, function PT_Finish)
+				endfunction
+				""";
+		return spec("ai_entangle_campaign", "A campaign AI (n02_yellow.ai) entangles the mine 780 from its Tree of Ages, with no wisps: when, and as a construction (campaign nightelf02)", body, null, 0);
+	}
+
+	// ------------------------------------------------------------------------------------------------
+	// empty_slot_combat: units of a player slot the map does not set up (campaign nightelfx08: player 9's intro
+	// gargoyles and frost wyrms, made 200-300 from player 5's ghoul, kill it within 11 s in retail; ours idle)
+	// ------------------------------------------------------------------------------------------------
+	private static MicroTestSpec emptySlotCombat() {
+		final String body = """
+				// four pairs around player 1's start location, made at 0.05 s, each 150 apart:
+				// A: p9 gargoyle and p1 (computer) ghoul; B: p9 frost wyrm and p0 (user) footman;
+				// C: p9 ghoul and p0 footman; D: p9 ghoul and p1 grunt
+				// hurt: below full life (exact life values depend on damage rolls and attack timing)
+				function PT_EsHurt takes string tag, unit u returns nothing
+				    call PT_EqB(tag + "_hurt", GetWidgetLife(u) < GetUnitState(u, UNIT_STATE_MAX_LIFE) - 0.5)
+				endfunction
+
+				function PT_EsTick takes nothing returns nothing
+				    call PT_EsHurt("A_p9_gargoyle", PT_u1)
+				    call PT_EsHurt("A_p1_ghoul", PT_target)
+				    call PT_EsHurt("B_p9_wyrm", PT_u2)
+				    call PT_EsHurt("B_p0_footman", PT_ally)
+				    call PT_EsHurt("C_p9_ghoul", PT_u3)
+				    call PT_EsHurt("C_p0_footman", PT_hero)
+				    call PT_EsHurt("D_p9_ghoul", PT_u4)
+				    call PT_EsHurt("D_p1_grunt", PT_caster)
+				endfunction
+
+				function PT_EsDamaged takes nothing returns nothing
+				    call PT_Event("dmgA:" + I2S(GetUnitTypeId(GetEventDamageSource())) + ":" + I2S(R2I(GetEventDamage())))
+				endfunction
+
+				function PT_Finish takes nothing returns nothing
+				    call PT_Flush()
+				endfunction
+
+				function PT_StartTest takes nothing returns nothing
+				    local real x = GetStartLocationX(1)
+				    local real y = GetStartLocationY(1)
+				    local trigger t
+				    call PT_Meta("suite", "empty_slot_combat")
+				    call PT_EqI("p9_controller", GetHandleId(GetPlayerController(Player(9))))
+				    call PT_EqI("p9_slot_state", GetHandleId(GetPlayerSlotState(Player(9))))
+				    call PT_EqB("p9_enemy_of_p1", IsPlayerEnemy(Player(9), Player(1)))
+				    call PT_EqB("p1_enemy_of_p9", IsPlayerEnemy(Player(1), Player(9)))
+				    call PT_EqB("p9_enemy_of_p0", IsPlayerEnemy(Player(9), Player(0)))
+				    call PT_EqB("p0_enemy_of_p9", IsPlayerEnemy(Player(0), Player(9)))
+				    set PT_u1 = CreateUnit(Player(9), 'ugar', x - 1200.0, y, 0.0)
+				    set PT_target = CreateUnit(Player(1), 'ugho', x - 1050.0, y, 180.0)
+				    set PT_u2 = CreateUnit(Player(9), 'ufro', x - 1200.0, y - 900.0, 0.0)
+				    set PT_ally = CreateUnit(Player(0), 'hfoo', x - 1050.0, y - 900.0, 180.0)
+				    set PT_u3 = CreateUnit(Player(9), 'ugho', x - 2400.0, y, 0.0)
+				    set PT_hero = CreateUnit(Player(0), 'hfoo', x - 2250.0, y, 180.0)
+				    set PT_u4 = CreateUnit(Player(9), 'ugho', x - 2400.0, y - 900.0, 0.0)
+				    set PT_caster = CreateUnit(Player(1), 'ogru', x - 2250.0, y - 900.0, 180.0)
+				    set PT_n = 0
+				    set t = CreateTrigger()
+				    call TriggerRegisterUnitEvent(t, PT_u1, EVENT_UNIT_DAMAGED)
+				    call TriggerAddAction(t, function PT_EsDamaged)
+				    call TimerStart(CreateTimer(), 5.0, false, function PT_EsTick)
+				    call TimerStart(CreateTimer(), 6.5, false, function PT_Finish)
+				endfunction
+				""";
+		return spec("empty_slot_combat", "Units of a player slot the map does not set up (player 9) next to a computer player's and the user's units: controller, enemies, who is hurt by 5 s; a ghoul never hits a gargoyle (campaign nightelfx08)", body, MicroTestGenerator.defaultTftTemplateMap(), 0);
+	}
+
+	// ------------------------------------------------------------------------------------------------
+	// paused_target: do units pick and attack a paused enemy (campaign nightelfx08: the intro pauses every unit
+	// with PauseAllUnitsBJ, then makes player 9's gargoyles and frost wyrms 200-300 from player 5's paused ghoul;
+	// retail's kill it between 4 and 6 s, ours stand with no order)
+	// ------------------------------------------------------------------------------------------------
+	private static MicroTestSpec pausedTarget() {
+		final String body = """
+				// pairs 150 apart around player 1's start location, made at 0.05 s:
+				// A: p9 gargoyle (made after the ghoul is paused) and a paused p1 ghoul
+				// B: p0 footman and a paused p1 grunt
+				// C: a paused p0 footman and a p1 grunt
+				// D: p9 frost wyrm and a p1 ghoul paused and unpaused at once
+				function PT_PtHurt takes string tag, unit u returns nothing
+				    call PT_EqB(tag + "_hurt", GetWidgetLife(u) < GetUnitState(u, UNIT_STATE_MAX_LIFE) - 0.5)
+				endfunction
+
+				function PT_PtOrders takes nothing returns nothing
+				    call PT_EqI("A_p9_gargoyle_order_2s", GetUnitCurrentOrder(PT_u1))
+				    call PT_EqI("B_p0_footman_order_2s", GetUnitCurrentOrder(PT_u2))
+				    call PT_EqI("C_p1_grunt_order_2s", GetUnitCurrentOrder(PT_caster))
+				    call PT_EqI("D_p9_wyrm_order_2s", GetUnitCurrentOrder(PT_u4))
+				endfunction
+
+				function PT_PtCheck takes nothing returns nothing
+				    call PT_PtHurt("A_p1_paused_ghoul", PT_target)
+				    call PT_PtHurt("B_p1_paused_grunt", PT_ally)
+				    call PT_PtHurt("C_p0_paused_footman", PT_u3)
+				    call PT_PtHurt("C_p1_grunt", PT_caster)
+				    call PT_PtHurt("D_p1_ghoul", PT_hero)
+				    call PT_EqB("A_ghoul_still_paused", IsUnitPaused(PT_target))
+				endfunction
+
+				function PT_Finish takes nothing returns nothing
+				    call PT_Flush()
+				endfunction
+
+				function PT_StartTest takes nothing returns nothing
+				    local real x = GetStartLocationX(1)
+				    local real y = GetStartLocationY(1)
+				    call PT_Meta("suite", "paused_target")
+				    set PT_target = CreateUnit(Player(1), 'ugho', x - 1050.0, y, 180.0)
+				    call PauseUnit(PT_target, true)
+				    set PT_u1 = CreateUnit(Player(9), 'ugar', x - 1200.0, y, 0.0)
+				    set PT_u2 = CreateUnit(Player(0), 'hfoo', x - 1200.0, y - 900.0, 0.0)
+				    set PT_ally = CreateUnit(Player(1), 'ogru', x - 1050.0, y - 900.0, 180.0)
+				    call PauseUnit(PT_ally, true)
+				    set PT_u3 = CreateUnit(Player(0), 'hfoo', x - 2400.0, y, 0.0)
+				    call PauseUnit(PT_u3, true)
+				    set PT_caster = CreateUnit(Player(1), 'ogru', x - 2250.0, y, 180.0)
+				    set PT_hero = CreateUnit(Player(1), 'ugho', x - 2250.0, y - 900.0, 180.0)
+				    call PauseUnit(PT_hero, true)
+				    call PauseUnit(PT_hero, false)
+				    set PT_u4 = CreateUnit(Player(9), 'ufro', x - 2400.0, y - 900.0, 0.0)
+				    call TimerStart(CreateTimer(), 2.0, false, function PT_PtOrders)
+				    call TimerStart(CreateTimer(), 5.0, false, function PT_PtCheck)
+				    call TimerStart(CreateTimer(), 6.5, false, function PT_Finish)
+				endfunction
+				""";
+		return spec("paused_target", "Units next to a paused enemy (PauseUnit): do they pick it and hurt it, and does a paused unit fight back (campaign nightelfx08)", body, MicroTestGenerator.defaultTftTemplateMap(), 0);
+	}
+
+	// ------------------------------------------------------------------------------------------------
+	// entangle_far_order: what a rooted Tree of Ages does when ordered to entangle a gold mine out of its range
+	// (campaign nightelf02: the campaign AI orders its rooted Tree of Ages to entangle the mine 780 away; retail's
+	// tree holds the entangle order from 0.55 s and the mine appears at about 10.5 s as a 10% construction)
+	// ------------------------------------------------------------------------------------------------
+	private static MicroTestSpec entangleFarOrder() {
+		final String body = """
+				// three of player 0's (user) Trees of Ages near player 1's start location, each with a gold mine west:
+				// A: rooted, mine 780 away, ordered to entangle it at 0.5 s
+				// B: rooted, mine 400 away (in range), ordered to entangle it at 0.5 s
+				// C: rooted, mine 780 away, ordered to uproot at 0.5 s and to entangle the mine at 4 s
+				// D: player 1's (computer) rooted tree, mine 780 away, ordered to entangle it at 0.5 s
+				// every 0.5 s from 0.75 s: the tree's order, whether it left its spot, whether it is within 550 of its mine, and the
+				// mine (-1 none visible, 0 a visible neutral mine, else the entangled mine's life in percent plus 1000
+				// when a player owns it)
+				function PT_EfoMine takes real x, real y returns integer
+				    local group g = CreateGroup()
+				    local unit u
+				    local integer r = -1
+				    call GroupEnumUnitsInRange(g, x, y, 300.0, null)
+				    loop
+				        set u = FirstOfGroup(g)
+				        exitwhen u == null
+				        call GroupRemoveUnit(g, u)
+				        if GetUnitTypeId(u) == 'egol' and GetWidgetLife(u) > 0.405 then
+				            set r = R2I(100.0 * GetWidgetLife(u) / GetUnitState(u, UNIT_STATE_MAX_LIFE))
+				            if GetOwningPlayer(u) != Player(PLAYER_NEUTRAL_PASSIVE) then
+				                set r = r + 1000
+				            endif
+				        elseif GetUnitTypeId(u) == 'ngol' and not IsUnitHidden(u) and r < 0 then
+				            set r = 0
+				        endif
+				    endloop
+				    call DestroyGroup(g)
+				    set g = null
+				    return r
+				endfunction
+
+				function PT_EfoCase takes string t, unit tree, real x, real y, real mx returns nothing
+				    local real dx = GetUnitX(tree) - x
+				    local real dy = GetUnitY(tree) - y
+				    local real ex = GetUnitX(tree) - mx
+				    call PT_EqI(t + "_order", GetUnitCurrentOrder(tree))
+				    call PT_EqB(t + "_moved", dx * dx + dy * dy > 100.0)
+				    call PT_EqB(t + "_near", ex * ex + dy * dy < 550.0 * 550.0)
+				    call PT_EqI(t + "_mine", PT_EfoMine(mx, y))
+				endfunction
+
+				function PT_EfoTick takes nothing returns nothing
+				    local real bx = GetStartLocationX(1)
+				    local real by = GetStartLocationY(1)
+				    local string t = "t" + I2S(PT_n * 50)
+				    set PT_n = PT_n + 1
+				    call PT_EfoCase(t + "_A", PT_u1, bx - 1600.0, by, bx - 2380.0)
+				    call PT_EfoCase(t + "_B", PT_u2, bx - 1600.0, by - 2000.0, bx - 2000.0)
+				    call PT_EfoCase(t + "_C", PT_u3, bx - 1600.0, by - 4000.0, bx - 2380.0)
+				    call PT_EfoCase(t + "_D", PT_hero, bx - 1600.0, by - 6000.0, bx - 2380.0)
+				endfunction
+
+				function PT_EfoOrder takes nothing returns nothing
+				    local real bx = GetStartLocationX(1)
+				    local real by = GetStartLocationY(1)
+				    call PT_EqI("time_of_day", R2I(GetTimeOfDay()))
+				    call PT_EqB("A_mine_visible", IsUnitVisible(PT_target, Player(0)))
+				    call PT_EqB("A_mine_fogged", IsUnitFogged(PT_target, Player(0)))
+				    call PT_EqB("A_mine_masked", IsUnitMasked(PT_target, Player(0)))
+				    call PT_EqB("D_mine_visible", IsUnitVisible(PT_caster, Player(1)))
+				    call PT_EqB("D_mine_fogged", IsUnitFogged(PT_caster, Player(1)))
+				    call PT_EqB("D_mine_masked", IsUnitMasked(PT_caster, Player(1)))
+				    call PT_EqB("A_order_ok", IssueTargetOrder(PT_u1, "entangle", PT_target))
+				    call PT_EqB("B_order_ok", IssueTargetOrder(PT_u2, "entangle", PT_ally))
+				    call PT_EqB("C_unroot_ok", IssueImmediateOrder(PT_u3, "unroot"))
+				    call PT_EqB("D_order_ok", IssueTargetOrder(PT_hero, "entangle", PT_caster))
+				endfunction
+
+				function PT_EfoOrderC takes nothing returns nothing
+				    call PT_EqB("C_order_ok", IssueTargetOrder(PT_u3, "entangle", PT_u4))
+				endfunction
+
+				function PT_EfoStartSampler takes nothing returns nothing
+				    call TimerStart(CreateTimer(), 0.5, true, function PT_EfoTick)
+				endfunction
+
+				function PT_Finish takes nothing returns nothing
+				    call PT_Flush()
+				endfunction
+
+				function PT_EfoMakeMine takes real x, real y returns unit
+				    local unit m = CreateUnit(Player(PLAYER_NEUTRAL_PASSIVE), 'ngol', x, y, 270.0)
+				    call SetResourceAmount(m, 10000)
+				    return m
+				endfunction
+
+				function PT_StartTest takes nothing returns nothing
+				    local real bx = GetStartLocationX(1)
+				    local real by = GetStartLocationY(1)
+				    call PT_Meta("suite", "entangle_far_order")
+				    set PT_n = 0
+				    set PT_target = PT_EfoMakeMine(bx - 2380.0, by)
+				    set PT_ally = PT_EfoMakeMine(bx - 2000.0, by - 2000.0)
+				    set PT_u4 = PT_EfoMakeMine(bx - 2380.0, by - 4000.0)
+				    set PT_u1 = CreateUnit(Player(0), 'etoa', bx - 1600.0, by, 270.0)
+				    set PT_u2 = CreateUnit(Player(0), 'etoa', bx - 1600.0, by - 2000.0, 270.0)
+				    set PT_u3 = CreateUnit(Player(0), 'etoa', bx - 1600.0, by - 4000.0, 270.0)
+				    set PT_caster = PT_EfoMakeMine(bx - 2380.0, by - 6000.0)
+				    set PT_hero = CreateUnit(Player(1), 'etoa', bx - 1600.0, by - 6000.0, 270.0)
+				    call TimerStart(CreateTimer(), 0.5, false, function PT_EfoOrder)
+				    call TimerStart(CreateTimer(), 4.0, false, function PT_EfoOrderC)
+				    call TimerStart(CreateTimer(), 0.25, false, function PT_EfoStartSampler)
+				    call TimerStart(CreateTimer(), 20.2, false, function PT_Finish)
+				endfunction
+				""";
+		return spec("entangle_far_order", "A user's rooted Tree of Ages ordered to entangle a gold mine out of range, in range, and after uprooting (campaign nightelf02)", body, null, 0);
+	}
+
+	// ------------------------------------------------------------------------------------------------
+	// ai_entangle_reach: how far a campaign AI's tree goes to entangle a gold mine (campaign nightelf02: n02_yellow.ai's
+	// Tree of Ages entangles the mine 780 away, which the 0.5 s computer check alone does not take)
+	// ------------------------------------------------------------------------------------------------
+	private static MicroTestSpec aiEntangleReach() {
+		final String body = """
+				// player 1 (computer) runs n02_yellow.ai from map initialization and owns four Trees of Ages at
+				// (x - 1600, y - 2200i), each with a gold mine west of it at 780, 1100, 1600 and 2400 (i = 0..3), so that
+				// each tree's nearest mine is its own. Every second: each tree's order; at 29.5 s each mine's state
+				// (within 600 of where it was made: -1 none visible, 0 a visible neutral mine, else the entangled mine's life in percent plus 1000)
+				function PT_MainInit takes nothing returns nothing
+				    local real x = GetStartLocationX(1) - 1600.0
+				    local real y = GetStartLocationY(1)
+				    local unit m
+				    set m = CreateUnit(Player(PLAYER_NEUTRAL_PASSIVE), 'ngol', x - 780.0, y, 270.0)
+				    call SetResourceAmount(m, 10000)
+				    set m = CreateUnit(Player(PLAYER_NEUTRAL_PASSIVE), 'ngol', x - 1100.0, y - 2200.0, 270.0)
+				    call SetResourceAmount(m, 10000)
+				    set m = CreateUnit(Player(PLAYER_NEUTRAL_PASSIVE), 'ngol', x - 1600.0, y - 4400.0, 270.0)
+				    call SetResourceAmount(m, 10000)
+				    set m = CreateUnit(Player(PLAYER_NEUTRAL_PASSIVE), 'ngol', x - 2400.0, y - 6600.0, 270.0)
+				    call SetResourceAmount(m, 10000)
+				    set PT_u1 = CreateUnit(Player(1), 'etoa', x, y, 270.0)
+				    set PT_u2 = CreateUnit(Player(1), 'etoa', x, y - 2200.0, 270.0)
+				    set PT_u3 = CreateUnit(Player(1), 'etoa', x, y - 4400.0, 270.0)
+				    set PT_u4 = CreateUnit(Player(1), 'etoa', x, y - 6600.0, 270.0)
+				    call StartCampaignAI(Player(1), "n02_yellow.ai")
+				    set m = null
+				endfunction
+
+				function PT_AerMine takes real x, real y returns integer
+				    local group g = CreateGroup()
+				    local unit u
+				    local integer r = -1
+				    call GroupEnumUnitsInRange(g, x, y, 600.0, null)
+				    loop
+				        set u = FirstOfGroup(g)
+				        exitwhen u == null
+				        call GroupRemoveUnit(g, u)
+				        if GetUnitTypeId(u) == 'egol' and GetWidgetLife(u) > 0.405 then
+				            set r = R2I(100.0 * GetWidgetLife(u) / GetUnitState(u, UNIT_STATE_MAX_LIFE)) + 1000
+				        elseif GetUnitTypeId(u) == 'ngol' and not IsUnitHidden(u) and r < 0 then
+				            set r = 0
+				        endif
+				    endloop
+				    call DestroyGroup(g)
+				    set g = null
+				    return r
+				endfunction
+
+				function PT_AerTick takes nothing returns nothing
+				    local string t = "t" + I2S(PT_n)
+				    set PT_n = PT_n + 1
+				    call PT_EqI(t + "_d780_order", GetUnitCurrentOrder(PT_u1))
+				    call PT_EqI(t + "_d1100_order", GetUnitCurrentOrder(PT_u2))
+				    call PT_EqI(t + "_d1600_order", GetUnitCurrentOrder(PT_u3))
+				    call PT_EqI(t + "_d2400_order", GetUnitCurrentOrder(PT_u4))
+				endfunction
+
+				function PT_AerEnd takes nothing returns nothing
+				    local real x = GetStartLocationX(1) - 1600.0
+				    local real y = GetStartLocationY(1)
+				    call PT_EqI("end_d780_mine", PT_AerMine(x - 780.0, y))
+				    call PT_EqI("end_d1100_mine", PT_AerMine(x - 1100.0, y - 2200.0))
+				    call PT_EqI("end_d1600_mine", PT_AerMine(x - 1600.0, y - 4400.0))
+				    call PT_EqI("end_d2400_mine", PT_AerMine(x - 2400.0, y - 6600.0))
+				    call PT_Flush()
+				endfunction
+
+				function PT_StartTest takes nothing returns nothing
+				    call PT_Meta("suite", "ai_entangle_reach")
+				    set PT_n = 0
+				    call TimerStart(CreateTimer(), 1.0, true, function PT_AerTick)
+				    call TimerStart(CreateTimer(), 29.5, false, function PT_AerEnd)
+				endfunction
+				""";
+		return spec("ai_entangle_reach", "A campaign AI's Trees of Ages with gold mines 780, 1100, 1600 and 2400 away: which mines they go to entangle (campaign nightelf02)", body, null, 0);
+	}
+
+	// ------------------------------------------------------------------------------------------------
+	// hostile_alert_rules: which units raise Neutral Hostile's 0 damage alert on its structures, and when
+	// (campaign human03; probed in retail with BlzGetEventDamageType: 0 damage, ATTACK_TYPE_NORMAL,
+	// DAMAGE_TYPE_UNKNOWN, WEAPON_TYPE_WHOKNOWS; each structure scans every 3 s, the first time 3 s plus a fraction
+	// of a second after it is made, and alerts once for each unit new in range since its last scan). The counts
+	// are read away from the 1 s window that fraction falls in.
+	// ------------------------------------------------------------------------------------------------
+	private static MicroTestSpec hostileAlertRules() {
+		final String body = """
+				// every case is a warehouse (ngwr) at (x - 1600k, y - 1600r) with p1's units placed exactly around it;
+				// p1 treats every other player as an ally, so nothing attacks; a case's count is the building's user data
+				function PT_HaDamaged takes nothing returns nothing
+				    call SetUnitUserData(GetTriggerUnit(), GetUnitUserData(GetTriggerUnit()) + 1)
+				    if GetEventDamage() != 0.0 then
+				        set PT_deathCount = PT_deathCount + 1
+				    endif
+				endfunction
+
+				function PT_HaCell takes integer k, integer r returns unit
+				    local group g = CreateGroup()
+				    local unit u
+				    local unit b = null
+				    call GroupEnumUnitsInRange(g, GetStartLocationX(1) - 1600.0 * k, GetStartLocationY(1) - 1600.0 * r, 100.0, null)
+				    loop
+				        set u = FirstOfGroup(g)
+				        exitwhen u == null
+				        call GroupRemoveUnit(g, u)
+				        if GetUnitTypeId(u) == 'ngwr' then
+				            set b = u
+				        endif
+				    endloop
+				    call DestroyGroup(g)
+				    set g = null
+				    return b
+				endfunction
+
+				function PT_HaCounts takes string when returns nothing
+				    local integer r = 0
+				    local integer k
+				    local unit b
+				    loop
+				        exitwhen r > 3
+				        set k = 1
+				        loop
+				            exitwhen k > 3
+				            set b = PT_HaCell(k, r)
+				            if b != null then
+				                call PT_EqI(when + "_r" + I2S(r) + "k" + I2S(k), GetUnitUserData(b))
+				            endif
+				            set k = k + 1
+				        endloop
+				        set r = r + 1
+				    endloop
+				    set b = null
+				endfunction
+
+				function PT_HaBuilding takes player p, integer k, integer r, trigger t returns unit
+				    local unit b = CreateUnit(p, 'ngwr', GetStartLocationX(1) - 1600.0 * k, GetStartLocationY(1) - 1600.0 * r, 270.0)
+				    call TriggerRegisterUnitEvent(t, b, EVENT_UNIT_DAMAGED)
+				    return b
+				endfunction
+
+				function PT_HaPut takes unit b, integer id, real dx, real dy returns unit
+				    local unit u = CreateUnit(Player(1), id, GetUnitX(b) + dx, GetUnitY(b) + dy, 270.0)
+				    call SetUnitX(u, GetUnitX(b) + dx)
+				    call SetUnitY(u, GetUnitY(b) + dy)
+				    return u
+				endfunction
+
+				function PT_HaAway takes nothing returns nothing
+				    call SetUnitPosition(PT_u1, GetStartLocationX(1), GetStartLocationY(1) - 3200.0)
+				endfunction
+
+				function PT_HaBack takes nothing returns nothing
+				    call SetUnitX(PT_u1, GetUnitX(PT_u2) + 300.0)
+				    call SetUnitY(PT_u1, GetUnitY(PT_u2))
+				endfunction
+
+				function PT_HaLate takes nothing returns nothing
+				    local trigger t = CreateTrigger()
+				    call TriggerAddAction(t, function PT_HaDamaged)
+				    call PT_HaPut(PT_HaBuilding(Player(PLAYER_NEUTRAL_AGGRESSIVE), 3, 2, t), 'hfoo', 300.0, 0.0)
+				endfunction
+
+				function PT_HaAt4 takes nothing returns nothing
+				    call PT_HaCounts("at4")
+				endfunction
+
+				function PT_HaAt79 takes nothing returns nothing
+				    call PT_HaCounts("at7_9")
+				endfunction
+
+				function PT_HaAt10 takes nothing returns nothing
+				    call PT_HaCounts("at10")
+				    call PT_EqI("nonzero_events", PT_deathCount)
+				endfunction
+
+				function PT_Finish takes nothing returns nothing
+				    call PT_Flush()
+				endfunction
+
+				function PT_StartTest takes nothing returns nothing
+				    local player nh = Player(PLAYER_NEUTRAL_AGGRESSIVE)
+				    local player np = Player(PLAYER_NEUTRAL_PASSIVE)
+				    local trigger t = CreateTrigger()
+				    local unit b
+				    local unit u
+				    call PT_Meta("suite", "hostile_alert_rules")
+				    call TriggerAddAction(t, function PT_HaDamaged)
+				    set PT_deathCount = 0
+				    call SetPlayerAllianceStateBJ(Player(1), nh, bj_ALLIANCE_ALLIED)
+				    call SetPlayerAllianceStateBJ(Player(1), np, bj_ALLIANCE_ALLIED)
+				    call SetPlayerAllianceStateBJ(Player(1), Player(2), bj_ALLIANCE_ALLIED)
+				    call SetPlayerAlliance(np, Player(1), ALLIANCE_PASSIVE, false)
+				    call PT_EqB("np_enemy_of_p1", IsPlayerEnemy(np, Player(1)))
+				    call PT_EqB("p2_enemy_of_p1", IsPlayerEnemy(Player(2), Player(1)))
+				    // r0k1: footman 820 east (in range); r1k1: footman 845 east (out of range)
+				    call PT_HaPut(PT_HaBuilding(nh, 1, 0, t), 'hfoo', 820.0, 0.0)
+				    call PT_HaPut(PT_HaBuilding(nh, 1, 1, t), 'hfoo', 845.0, 0.0)
+				    // r2k1: footman 300 east, away from 5 s to 8 s (two alerts by 10.2 s)
+				    set PT_u2 = PT_HaBuilding(nh, 1, 2, t)
+				    set PT_u1 = PT_HaPut(PT_u2, 'hfoo', 300.0, 0.0)
+				    // r3k1: paused footman
+				    call PauseUnit(PT_HaPut(PT_HaBuilding(nh, 1, 3, t), 'hfoo', 300.0, 0.0), true)
+				    // r0k2: Neutral Passive's warehouse, which treats p1 as an enemy; r1k2: player 2's (empty slot)
+				    call PT_HaPut(PT_HaBuilding(np, 2, 0, t), 'hfoo', 300.0, 0.0)
+				    call PT_HaPut(PT_HaBuilding(Player(2), 2, 1, t), 'hfoo', 300.0, 0.0)
+				    // r2k2: a sheep with no wander; r3k2: p1's farm
+				    set u = PT_HaPut(PT_HaBuilding(nh, 2, 2, t), 'nshe', 300.0, 0.0)
+				    call UnitRemoveAbility(u, 'Awan')
+				    call PT_HaPut(PT_HaBuilding(nh, 2, 3, t), 'hhou', 400.0, 0.0)
+				    // r0k3: hidden footman; r1k3: invulnerable footman
+				    call ShowUnit(PT_HaPut(PT_HaBuilding(nh, 3, 0, t), 'hfoo', 300.0, 0.0), false)
+				    call SetUnitInvulnerable(PT_HaPut(PT_HaBuilding(nh, 3, 1, t), 'hfoo', 300.0, 0.0), true)
+				    // r3k3: a ghoul and an abomination (two alerts)
+				    set b = PT_HaBuilding(nh, 3, 3, t)
+				    call PT_HaPut(b, 'ugho', 300.0, 0.0)
+				    call PT_HaPut(b, 'uabo', 0.0, 300.0)
+				    call PT_HaCounts("at0")
+				    // r2k3: made at 5 s with a footman 300 east (no alert by 7.9 s, one by 10.2 s)
+				    call TimerStart(CreateTimer(), 5.0, false, function PT_HaLate)
+				    call TimerStart(CreateTimer(), 5.0, false, function PT_HaAway)
+				    call TimerStart(CreateTimer(), 8.0, false, function PT_HaBack)
+				    call TimerStart(CreateTimer(), 4.0, false, function PT_HaAt4)
+				    call TimerStart(CreateTimer(), 7.9, false, function PT_HaAt79)
+				    call TimerStart(CreateTimer(), 10.2, false, function PT_HaAt10)
+				    call TimerStart(CreateTimer(), 10.5, false, function PT_Finish)
+				    set b = null
+				    set u = null
+				endfunction
+				""";
+		return spec("hostile_alert_rules", "Neutral Hostile structures' 0 damage alert: range 800 plus collision, re-arming, owners, critters, paused, hidden, invulnerable, a structure made later (campaign human03)", body, null, 0);
+	}
+
+	// ------------------------------------------------------------------------------------------------
+	// hostile_zero_damage: a 0 damage event on a Neutral Hostile unit from a unit that does not attack it
+	// (campaign human03: player 6 treats Neutral Hostile as an ally, Neutral Hostile treats player 6 as an enemy;
+	// the Neutral Hostile warehouse 341 from player 6's idle abomination gets EVENT_UNIT_DAMAGED for 0 from it
+	// at about 3.5 s, which spawns four ghouls, and one more from each ghoul as it comes. Disease Cloud is not it:
+	// with the alliance both ways there is no event. It is the structure alert hostile_alert_rules pins down; the
+	// event's time within its 1 s window is retail's random draw, so the t15 check here matches by chance)
+	// ------------------------------------------------------------------------------------------------
+	private static MicroTestSpec hostileZeroDamage() {
+		final String body = """
+				// p1 treats Neutral Hostile and p0 as allies, they treat p1 as an enemy (one way); abominations of p1:
+				// A: 341 from a Neutral Hostile warehouse (human03's layout)
+				// B: 300 from a p0 farm
+				// C: 300 from p1's own farm
+				// every damage event on the three targets in 8 s, with the 0.25 s tick, source and damage x10
+				function PT_DcDamaged takes nothing returns nothing
+				    local unit v = GetTriggerUnit()
+				    local string tag = "C"
+				    if v == PT_target then
+				        set tag = "A"
+				    elseif v == PT_ally then
+				        set tag = "B"
+				    endif
+				    set PT_deathCount = PT_deathCount + 1
+				    if PT_deathCount <= 40 then
+				        call PT_Event(tag + ":t" + I2S(PT_n) + ":" + I2S(GetUnitTypeId(GetEventDamageSource())) + ":" + I2S(R2I(GetEventDamage() * 10.0)))
+				    endif
+				    set v = null
+				endfunction
+
+				function PT_DcTick takes nothing returns nothing
+				    set PT_n = PT_n + 1
+				endfunction
+
+				function PT_DcCheck takes nothing returns nothing
+				    call PT_EqI("A_warehouse_life", R2I(GetWidgetLife(PT_target)))
+				    call PT_EqI("B_farm_life", R2I(GetWidgetLife(PT_ally)))
+				    call PT_EqI("C_farm_life", R2I(GetWidgetLife(PT_u3)))
+				    call PT_EqI("A_abomination_order", GetUnitCurrentOrder(PT_u1))
+				endfunction
+
+				function PT_Finish takes nothing returns nothing
+				    call PT_Flush()
+				endfunction
+
+				function PT_StartTest takes nothing returns nothing
+				    local real x = GetStartLocationX(1)
+				    local real y = GetStartLocationY(1)
+				    local trigger t = CreateTrigger()
+				    call PT_Meta("suite", "hostile_zero_damage")
+				    call SetPlayerAllianceStateBJ(Player(1), Player(PLAYER_NEUTRAL_AGGRESSIVE), bj_ALLIANCE_ALLIED)
+				    call SetPlayerAllianceStateBJ(Player(1), Player(0), bj_ALLIANCE_ALLIED)
+				    call PT_EqB("p1_enemy_of_hostile", IsPlayerEnemy(Player(1), Player(PLAYER_NEUTRAL_AGGRESSIVE)))
+				    call PT_EqB("hostile_enemy_of_p1", IsPlayerEnemy(Player(PLAYER_NEUTRAL_AGGRESSIVE), Player(1)))
+				    call PT_EqB("p0_enemy_of_p1", IsPlayerEnemy(Player(0), Player(1)))
+				    set PT_deathCount = 0
+				    set PT_n = 0
+				    set PT_target = CreateUnit(Player(PLAYER_NEUTRAL_AGGRESSIVE), 'ngwr', x - 1600.0, y, 270.0)
+				    set PT_u1 = CreateUnit(Player(1), 'uabo', x - 1600.0 + 329.0, y - 92.0, 270.0)
+				    set PT_ally = CreateUnit(Player(0), 'hhou', x - 1600.0, y - 1200.0, 270.0)
+				    set PT_u2 = CreateUnit(Player(1), 'uabo', x - 1300.0, y - 1200.0, 180.0)
+				    set PT_u3 = CreateUnit(Player(1), 'hhou', x - 3200.0, y, 270.0)
+				    set PT_u4 = CreateUnit(Player(1), 'uabo', x - 3200.0 + 300.0, y, 180.0)
+				    call TriggerRegisterUnitEvent(t, PT_target, EVENT_UNIT_DAMAGED)
+				    call TriggerRegisterUnitEvent(t, PT_ally, EVENT_UNIT_DAMAGED)
+				    call TriggerRegisterUnitEvent(t, PT_u3, EVENT_UNIT_DAMAGED)
+				    call TriggerAddAction(t, function PT_DcDamaged)
+				    call TimerStart(CreateTimer(), 0.25, true, function PT_DcTick)
+				    call TimerStart(CreateTimer(), 8.0, false, function PT_DcCheck)
+				    call TimerStart(CreateTimer(), 8.5, false, function PT_Finish)
+				endfunction
+				""";
+		return spec("hostile_zero_damage", "Damage events near an abomination whose player treats a Neutral Hostile building 341 away and a farm 300 away as allies while their owners treat it as an enemy, and near its own farm (campaign human03)", body, null, 0);
 	}
 
 	// ------------------------------------------------------------------------------------------------

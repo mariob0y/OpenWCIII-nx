@@ -146,6 +146,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
 	private final int mapVersion;
 	private final CGameplayConstants gameplayConstants;
 	private final Random seededRandom;
+	private Random structureAlertRandom;
 	private float currentGameDayTimeElapsed;
 	private final Map<Integer, CUnit> handleIdToUnit = new HashMap<>();
 	private final Map<Integer, CDestructable> handleIdToDestructable = new HashMap<>();
@@ -990,6 +991,17 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
 
 	public Random getSeededRandom() {
 		return this.seededRandom;
+	}
+
+	/**
+	 * Draws each structure's Neutral Hostile alert phase in creation order, apart from the seeded random so
+	 * other draws keep their sequence (parity suite hostile_zero_damage).
+	 */
+	public Random getStructureAlertRandom() {
+		if (this.structureAlertRandom == null) {
+			this.structureAlertRandom = new Random(0x4E48L);
+		}
+		return this.structureAlertRandom;
 	}
 
 	public void unitDamageEvent(final CUnit damagedUnit, final String weaponSound, final String armorType) {

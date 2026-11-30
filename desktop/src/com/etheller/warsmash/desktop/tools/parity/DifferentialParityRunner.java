@@ -240,9 +240,9 @@ public final class DifferentialParityRunner {
 			}
 
 			if ("retail".equals(mode)) {
-				final String line = "RECORDED [" + tc.name + "] "
+				final String line = (saveBaselines ? "RECORDED [" : "TRACED (baseline not saved) [") + tc.name + "] "
 						+ (retailTrace != null ? retailTrace.totalAssertions() : 0)
-						+ " assertions -> " + baselineTraceFile;
+						+ " assertions -> " + (saveBaselines ? baselineTraceFile : retailTrace == null ? "-" : "retail trace");
 				System.out.println(line);
 				report.append(line).append('\n');
 				passedCount++;
