@@ -18,6 +18,12 @@ public class CFogModifierJassSingle implements CFogModifierJass {
 	}
 
 	@Override
+	public void applyNow(CSimulation game) {
+		final CPlayer player = game.getPlayer(this.playerIndex);
+		this.modifier.update(game, player, game.getPathingGrid(), player.getFogOfWar());
+	}
+
+	@Override
 	public void destroy(CSimulation game) {
 		// warsmash-nx: applied once more first. Maps "wipe visibility" by creating an entire-map visible
 		// modifier and destroying it at once (OrcX03b after its intro): in WC3 that leaves the map explored

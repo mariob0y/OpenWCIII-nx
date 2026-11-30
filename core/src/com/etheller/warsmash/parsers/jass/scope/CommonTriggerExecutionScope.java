@@ -643,6 +643,20 @@ public class CommonTriggerExecutionScope extends TriggerExecutionScope {
 		return scope;
 	}
 
+	/** EVENT_PLAYER_UNIT_CHANGE_OWNER: GetChangingUnit, GetChangingUnitPrevOwner, GetTriggerPlayer = new owner. */
+	public static CommonTriggerExecutionScope unitChangeOwnerScope(final JassGameEventsWar3 triggerEventId,
+			final Trigger trigger, final CUnit changingUnit, final CPlayerJass previousOwner,
+			final CPlayerJass newOwner) {
+		final CommonTriggerExecutionScope scope = new CommonTriggerExecutionScope(trigger, TriggerExecutionScope.EMPTY);
+		scope.changingUnit = changingUnit;
+		scope.changingUnitPrevOwner = previousOwner;
+		scope.triggerWidget = changingUnit;
+		scope.triggeringUnit = changingUnit;
+		scope.triggerEventId = triggerEventId;
+		scope.triggeringPlayer = newOwner;
+		return scope;
+	}
+
 	public static CommonTriggerExecutionScope unitDeathScope(final JassGameEventsWar3 triggerEventId,
 			final Trigger trigger, final CUnit dyingUnit, final CUnit killingUnit, final CPlayerJass player) {
 		final CommonTriggerExecutionScope scope = new CommonTriggerExecutionScope(trigger, TriggerExecutionScope.EMPTY);
@@ -955,12 +969,26 @@ public class CommonTriggerExecutionScope extends TriggerExecutionScope {
 	public static CommonTriggerExecutionScope unitSpellNoTargetScope(final JassGameEventsWar3 triggerEventId,
 			final Trigger trigger, final CAbility spellAbility, final CUnit spellAbilityUnit,
 			final War3ID spellAbilityId) {
+		return unitSpellNoTargetScope(triggerEventId, trigger, spellAbility, spellAbilityUnit, spellAbilityId, true);
+	}
+
+	/**
+	 * @param casterIsTarget true for a no-target spell, whose events report the caster as GetSpellTargetUnit in
+	 *                       Warcraft III; false for the FINISH/ENDCAST of a targeted spell after its effect,
+	 *                       which report no target unit
+	 */
+	public static CommonTriggerExecutionScope unitSpellNoTargetScope(final JassGameEventsWar3 triggerEventId,
+			final Trigger trigger, final CAbility spellAbility, final CUnit spellAbilityUnit,
+			final War3ID spellAbilityId, final boolean casterIsTarget) {
 		final CommonTriggerExecutionScope scope = new CommonTriggerExecutionScope(trigger, TriggerExecutionScope.EMPTY);
 		scope.spellAbility = spellAbility;
 		scope.spellAbilityUnit = spellAbilityUnit;
 		scope.triggeringUnit = spellAbilityUnit;
 		scope.spellAbilityId = spellAbilityId;
 		scope.triggerEventId = triggerEventId;
+		if (casterIsTarget) {
+			scope.spellTargetUnit = spellAbilityUnit;
+		}
 		return scope;
 	}
 

@@ -54,7 +54,12 @@ public class ObjectJassValueVisitor<T> implements JassValueVisitor<T> {
 	@Override
 	@SuppressWarnings("unchecked")
 	public T accept(final HandleJassValue value) {
-		return (T) value.getJavaValue();
+		final Object javaValue = value.getJavaValue();
+		if ((javaValue instanceof com.etheller.interpreter.ast.value.RemovableJassHandle)
+				&& ((com.etheller.interpreter.ast.value.RemovableJassHandle) javaValue).isJassHandleRemoved()) {
+			return null;
+		}
+		return (T) javaValue;
 	}
 
 	@Override

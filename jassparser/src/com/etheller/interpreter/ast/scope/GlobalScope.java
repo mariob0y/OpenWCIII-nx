@@ -648,6 +648,23 @@ public final class GlobalScope {
 		}
 	}
 
+	/**
+	 * Runs an event trigger's action thread at once, inside the current one, as {@link #runThreadNow} does.
+	 * A thread that fails ends there, as a crashed thread does in Warcraft III, and whatever raised the event
+	 * goes on (unless {@link JassSettings#CONTINUE_EXECUTING_ON_ERROR} is off).
+	 */
+	public void runEventThreadNow(final JassThread thread) {
+		try {
+			runThreadNow(thread);
+		}
+		catch (final JassException jassException) {
+			if (!JassSettings.CONTINUE_EXECUTING_ON_ERROR) {
+				throw jassException;
+			}
+			JassLog.reportRecovered("event trigger thread", jassException);
+		}
+	}
+
 	public JassValue runThreadUntilCompletionAndReadReturnValue(final JassThread thread,
 			final String contextNameForError, final JassValue defaultValue) {
 		JassValue jassReturnValue;
@@ -770,6 +787,42 @@ public final class GlobalScope {
 				JassLog.report(jassException);
 				if (!JassSettings.CONTINUE_EXECUTING_ON_ERROR) {
 					throw jassException;
+				}
+			}
+		}
+	}
+
+	/** Events raised during a tick whose triggers Warcraft III only runs at the next tick. */
+	private final java.util.List<Object[]> nextTickTriggers = new java.util.ArrayList<>();
+
+	/**
+	 * Region enter and leave events: Warcraft III does not run their triggers inside the call that moved or
+	 * created the unit, but on the next game tick, trigger by trigger in the order the triggers first fired
+	 * (parity suite triggers_and_events: enter, enter, leave for "in, out, create inside").
+	 */
+	public void queueTriggerNextTick(final TriggerBooleanExpression filter, final TriggerExecutionScope filterScope,
+			final Trigger trigger, final TriggerExecutionScope evaluateScope,
+			final TriggerExecutionScope executeScope) {
+		this.nextTickTriggers.add(new Object[] { filter, filterScope, trigger, evaluateScope, executeScope });
+	}
+
+	public void runNextTickTriggers() {
+		if (this.nextTickTriggers.isEmpty()) {
+			return;
+		}
+		final java.util.List<Object[]> pending = new java.util.ArrayList<>(this.nextTickTriggers);
+		this.nextTickTriggers.clear();
+		final java.util.List<Object> triggerOrder = new java.util.ArrayList<>();
+		for (final Object[] entry : pending) {
+			if (!triggerOrder.contains(entry[2])) {
+				triggerOrder.add(entry[2]);
+			}
+		}
+		for (final Object trigger : triggerOrder) {
+			for (final Object[] entry : pending) {
+				if (entry[2] == trigger) {
+					queueTrigger((TriggerBooleanExpression) entry[0], (TriggerExecutionScope) entry[1],
+							(Trigger) entry[2], (TriggerExecutionScope) entry[3], (TriggerExecutionScope) entry[4]);
 				}
 			}
 		}

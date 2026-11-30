@@ -179,7 +179,9 @@ public class CompoundDataSource implements DataSource {
 	 * contains {@code path}. Used to verify that cached base-game parses (FDFs, SLKs) are not overridden.
 	 */
 	public static boolean hasNonFolderOverride(final DataSource dataSource, final String path) {
-		if ((dataSource == null) || (dataSource instanceof FolderDataSource)) {
+		if ((dataSource == null) || (dataSource instanceof FolderDataSource)
+				|| (dataSource instanceof BalanceOverlayDataSource)) {
+			// a balance overlay is stock data too: caches tell overlays apart by balanceKey()
 			return false;
 		}
 		if (dataSource instanceof com.etheller.warsmash.parsers.w3x.War3Map) {
@@ -196,6 +198,29 @@ public class CompoundDataSource implements DataSource {
 			return false;
 		}
 		return dataSource.has(path);
+	}
+
+	/**
+	 * The {@link BalanceOverlayDataSource#getBalanceKey() key} of the balance overlay in this source's layers,
+	 * or "" when it has none; caches of parsed stock tables include it in their keys.
+	 */
+	public static String balanceKey(final DataSource dataSource) {
+		if (dataSource instanceof BalanceOverlayDataSource) {
+			return ((BalanceOverlayDataSource) dataSource).getBalanceKey();
+		}
+		if (dataSource instanceof com.etheller.warsmash.parsers.w3x.War3Map) {
+			return balanceKey(((com.etheller.warsmash.parsers.w3x.War3Map) dataSource).getDataSource());
+		}
+		if (dataSource instanceof CompoundDataSource) {
+			final CompoundDataSource compound = (CompoundDataSource) dataSource;
+			for (int i = 0, n = compound.mpqList.size(); i < n; i++) {
+				final String key = balanceKey(compound.mpqList.get(i));
+				if (!key.isEmpty()) {
+					return key;
+				}
+			}
+		}
+		return "";
 	}
 
 	@Override

@@ -153,7 +153,9 @@ public class DataTable implements ObjectData {
 		if (txt == null) {
 			return;
 		}
-		final BufferedReader reader = new BufferedReader(new InputStreamReader(txt, "utf-8"));
+		// the 1.31 balance layers are Excel-saved tables this reader does not follow (see ExcelSlkNormalizer)
+		final BufferedReader reader = new BufferedReader(
+				new InputStreamReader(com.etheller.warsmash.util.ExcelSlkNormalizer.normalize(txt), "utf-8"));
 
 		String input = "";
 		Element currentUnit = null;

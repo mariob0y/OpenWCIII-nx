@@ -122,6 +122,9 @@ public final class StoredUnitData {
 			hero.addAgilityBonus(simulation, unit, this.agilityBonus - hero.getAgility().getBonus());
 			hero.addIntelligenceBonus(simulation, unit, this.intelligenceBonus - hero.getIntelligence().getBonus());
 		}
+		// RestoreUnit gives a fresh unit at full life and mana whatever the stored one had (parity jass_natives)
+		unit.setLife(simulation, unit.getMaximumLife());
+		unit.setMana(unit.getMaximumMana());
 		return unit;
 	}
 

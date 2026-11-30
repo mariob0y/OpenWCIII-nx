@@ -212,7 +212,8 @@ class CGameSaveTest {
 		final JassValue v = loaded.globals.get("udg_Timer");
 		assertNotNull(v);
 		assertTrue(v instanceof RealJassValue);
-		assertEquals(3.14, ((RealJassValue) v).getValue(), 1e-9);
+		// JASS reals are 32-bit floats (as in Warcraft III): the saved value must come back bit for bit
+		assertEquals(RealJassValue.of(3.14).getValue(), ((RealJassValue) v).getValue(), 0.0);
 	}
 
 	@Test

@@ -162,6 +162,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
 	private final List<TimeOfDayEvent> timeOfDayVariableEvents = new ArrayList<>();
 	private final List<CUnitInRangeEvent> unitInRangeEvents = new ArrayList<>();
 	private final List<CPlayerStateEvent> playerStateEvents = new ArrayList<>();
+	private final java.util.Set<CPlayer> playerStateWatchedPlayers = new java.util.HashSet<>();
 	private final EnumMap<JassGameEventsWar3, List<CGlobalEvent>> eventTypeToEvents = new EnumMap<>(
 			JassGameEventsWar3.class);
 	private boolean timeOfDaySuspended;
@@ -403,10 +404,15 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
 			if (createdUnit.getCollisionRectangle() == null) {
 				this.worldCollision.addUnit(createdUnit);
 			} // else the unit was probably injected into collision before default behaviors
+			// Warcraft III gives a new unit its sight at once (IsUnitVisible is true right after CreateUnit and
+			// units auto-acquire what it sees); the fog of war refresh here only runs once a second (parity suite
+			// spells_and_orders)
+			createdUnit.updateFogOfWar(this);
 			createdUnit.performDefaultBehavior(this);
 			if (createdUnit.isHero()) {
 				heroCreateEvent(createdUnit);
 			}
+			createdUnit.fireComputerGuardOrderEvents(this);
 		}
 		return createdUnit;
 	}
@@ -725,6 +731,17 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
 		if (WarsmashConstants.ENABLE_DEBUG) {
 			verifyNoDuplicateTimers();
 		}
+		if (!this.nextTickActions.isEmpty()) {
+			final List<Runnable> actions = new ArrayList<>(this.nextTickActions);
+			this.nextTickActions.clear();
+			for (final Runnable action : actions) {
+				action.run();
+			}
+		}
+		if (this.globalScope != null) {
+			// region enter/leave triggers raised during the last tick (see GlobalScope.queueTriggerNextTick)
+			this.globalScope.runNextTickTriggers();
+		}
 		while (!this.activeTimers.isEmpty() && (this.activeTimers.peek().getEngineFireTick() <= this.gameTurnTick)) {
 			this.activeTimers.pop().fire(this);
 		}
@@ -789,16 +806,38 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
 	}
 
 	public void removeUnit(final CUnit unit) {
+		unit.accountHeroRemoval(this);
 		unit.detachFromTransport(this);
 		unit.setHidden(true);
-		final CPlayer player = this.getPlayer(unit.getPlayerIndex());
-		if (unit.getFoodMade() != 0) {
-			player.setUnitFoodMade(unit, 0);
+		// its food stays counted, and GroupEnumUnitsOfPlayer still finds it, until the tick ends (parity suite
+		// unit_removal; campaign human01 removes three units in its initialization and counts them at 0 s)
+		if (!this.removedUnits.contains(unit)) {
+			this.removedUnits.add(unit);
 		}
-		if (unit.getFoodUsed() != 0) {
-			player.setUnitFoodUsed(unit, 0);
-		}
-		this.removedUnits.add(unit);
+	}
+
+	/** GroupEnumUnitsOfPlayer: also the units RemoveUnit took out during this tick (see removeUnit). */
+	public List<CUnit> getUnitsForPlayerEnumeration() {
+		final List<CUnit> snapshot = new ArrayList<>(this.units);
+		snapshot.addAll(this.newUnits);
+		return snapshot;
+	}
+
+	private final List<Runnable> nextTickActions = new ArrayList<>();
+
+	/** Something Warcraft III does at the start of the next game tick. */
+	public void runNextTick(final Runnable action) {
+		this.nextTickActions.add(action);
+	}
+
+	/** Units RemoveUnit took out during this tick; they leave the game when the tick ends. */
+	public List<CUnit> getUnitsPendingRemoval() {
+		return this.removedUnits;
+	}
+
+	/** The unit's handle is still live: in the game, or taken out by RemoveUnit during this tick. */
+	public boolean isUnitHandleLive(final CUnit unit) {
+		return (unit != null) && (this.handleIdToUnit.get(unit.getHandleId()) == unit);
 	}
 
 	public boolean containsUnit(final CUnit unit) {
@@ -809,7 +848,15 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
 		this.units.addAll(this.newUnits);
 		this.newUnits.clear();
 		for (final CUnit unit : this.removedUnits) {
+			final CPlayer player = this.getPlayer(unit.getPlayerIndex());
+			if (unit.getFoodMade() != 0) {
+				player.setUnitFoodMade(unit, 0);
+			}
+			if (unit.getFoodUsed() != 0) {
+				player.setUnitFoodUsed(unit, 0);
+			}
 			this.units.remove(unit);
+			this.newUnits.remove(unit);
 			for (final CAbility ability : unit.getAbilities()) {
 				this.handleIdToAbility.remove(ability.getHandleId());
 			}
@@ -817,6 +864,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
 			this.simulationRenderController.removeUnit(unit);
 			getPlayerHeroes(unit.getPlayerIndex()).remove(unit);
 			unit.onRemove(this);
+			unit.markJassHandleRemoved();
 		}
 		this.removedUnits.clear();
 	}
@@ -829,8 +877,39 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
 				* this.gameplayConstants.getGameDayHours();
 	}
 
-	public void setGameTimeOfDay(final float value) {
-		this.nextGameTime = value;
+	/**
+	 * SetFloatGameState(GAME_STATE_TIME_OF_DAY): Warcraft III changes the time at once, so GetTimeOfDay reads the
+	 * new value in the same call (parity campaign human01: 8.00 at 0 s, set by the map's initialization).
+	 */
+	public void setGameTimeOfDay(final float requested) {
+		setGameTimeOfDay(requested, false);
+	}
+
+	/**
+	 * @param duringMapInit true while the map's main function (its initialization triggers) is still running
+	 */
+	public void setGameTimeOfDay(final float requested, final boolean duringMapInit) {
+		// Once the game runs, a time outside [0, 24) is set as 0, not wrapped: 24, 25.5, 48 and -1 all read back
+		// 0.000 (parity suite campaign_natives; campaign orc02interlude calls SetTimeOfDay(24.00) after 0.6 s).
+		// During map initialization the value is kept: nine campaign maps call SetTimeOfDay(24.00) and
+		// UseTimeOfDayBJ(false) from their initialization triggers and read 24.000 for the whole trace
+		// (human06interlude, humanx03, orcx01_02, ...). A running clock then wraps it on its next tick. A
+		// negative value during initialization is untested and still set as 0.
+		final boolean outOfRange = duringMapInit ? requested < 0
+				: ((requested < 0) || (requested >= this.gameplayConstants.getGameDayHours()));
+		final float value = outOfRange ? 0f : requested;
+		final float timeOfDayBefore = getGameTimeOfDay();
+		if (this.falseTimeOfDay != null) {
+			this.falseTimeOfDay.setTimeOfDay(value);
+		}
+		else {
+			this.currentGameDayTimeElapsed = (value / this.gameplayConstants.getGameDayHours())
+					* this.gameplayConstants.getGameDayLength();
+		}
+		final float timeOfDayAfter = getGameTimeOfDay();
+		this.daytime = (timeOfDayAfter >= this.gameplayConstants.getDawnTimeGameHours())
+				&& (timeOfDayAfter < this.gameplayConstants.getDuskTimeGameHours());
+		checkTimeOfDayEvents(timeOfDayBefore, timeOfDayAfter);
 	}
 
 	private void checkTimeOfDayEvents(final float timeOfDayBefore, final float timeOfDayAfter) {
@@ -850,6 +929,29 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
 
 	public boolean isFalseTimeOfDay() {
 		return ((this.falseTimeOfDay != null) && this.falseTimeOfDay.isInitialized());
+	}
+
+	/** Warcraft III wakes TriggerSleepAction waits on a 0.1 game-second grid. */
+	public static final float SCRIPT_WAIT_GRID_SECONDS = 0.1f;
+
+	/**
+	 * The timeout that makes a TriggerSleepAction of {@code seconds} end when it does in Warcraft III 1.31 (parity
+	 * suite sleep_timing). A wait joins the waiting threads at the next tick of a 0.1 s grid (the first tick is at
+	 * 0.1 s; a thread woken by the grid joins at once). Every tick after that adds 0.1 s, and the thread wakes at
+	 * the first tick where that is more than {@code seconds}: a wait of 0 or 0.01 lasts one tick, 0.1 or 0.15 two,
+	 * 0.3 four, and a wait from a timer at 0.05 s ends at 0.2 s.
+	 */
+	public float getScriptWaitTimeout(final float seconds) {
+		final int stepsPerTick = Math.max(1,
+				Math.round(SCRIPT_WAIT_GRID_SECONDS / WarsmashConstants.SIMULATION_STEP_TIME));
+		// game time 0 is the step that runs the map's main (the first one), where its timers start
+		final int now = this.gameTurnTick - 1;
+		final int join = (now <= 0) ? stepsPerTick : (((now + stepsPerTick) - 1) / stepsPerTick) * stepsPerTick;
+		final double requested = Math.max(0.0, seconds);
+		final int ticks = (int) Math.floor((requested / SCRIPT_WAIT_GRID_SECONDS) + 1e-4) + 1;
+		final int wake = join + (ticks * stepsPerTick);
+		// half a step more: CTimer truncates the timeout to whole steps
+		return ((wake - now) + 0.5f) * WarsmashConstants.SIMULATION_STEP_TIME;
 	}
 
 	public int getGameTurnTick() {
@@ -923,7 +1025,31 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
 		if ((index >= 0) && (index < this.players.size())) {
 			return this.players.get(index);
 		}
+		if ((WarsmashConstants.MAX_PLAYERS == 16) && (index >= 16) && (index < 24)) {
+			return getLegacyUnusedPlayer(index);
+		}
 		return null;
+	}
+
+	private final Map<Integer, CPlayer> legacyUnusedPlayers = new HashMap<>();
+
+	/**
+	 * In a map of the old 12-player format Warcraft III still has players 16 to 23: empty, uncontrolled slots
+	 * (parity suite player_slots). They take no part in the game; scripts can only look at them.
+	 */
+	private CPlayer getLegacyUnusedPlayer(final int index) {
+		CPlayer player = this.legacyUnusedPlayers.get(index);
+		if (player == null) {
+			final com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfigPlayer config =
+					new com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfigPlayer(index);
+			config.setController(CMapControl.NONE);
+			config.setSlotState(com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CPlayerSlotState.EMPTY);
+			player = new CPlayer(this.players.get(0).getRace(), new float[] { 0, 0 }, config,
+					new CPlayerFogOfWar(this.pathingGrid));
+			player.setSimulation(this);
+			this.legacyUnusedPlayers.put(index, player);
+		}
+		return player;
 	}
 
 	public CPlayer getWinningPlayer() {
@@ -1036,6 +1162,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
 
 	public void heroCreateEvent(final CUnit hero) {
 		getPlayerHeroes(hero.getPlayerIndex()).add(hero);
+		getPlayer(hero.getPlayerIndex()).addToHeroRoster(hero);
 	}
 
 	public void unitPickUpItemEvent(final CUnit cUnit, final CItem item) {
@@ -1171,12 +1298,56 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
 	 * re-checked every simulation tick, so the trigger fires when the state's
 	 * value starts satisfying the limit comparison.
 	 */
+	/** Runs the player's state-event registrations, in registration order, against its current state. */
+	public void checkPlayerStateEvents(final CPlayer player) {
+		for (final CPlayerStateEvent event : new ArrayList<>(this.playerStateEvents)) {
+			if ((event.getPlayer() == player) && this.playerStateEvents.contains(event)) {
+				event.update(this);
+			}
+		}
+	}
+
 	public RemovableTriggerEvent registerPlayerStateEvent(final GlobalScope globalScope, final Trigger trigger,
 			final CPlayer player, final CPlayerState state, final CLimitOp opcode, final double limitval) {
 		final CPlayerStateEvent playerStateEvent = new CPlayerStateEvent(globalScope, trigger, player, state, opcode,
 				limitval);
 		playerStateEvent.captureInitial(this);
 		this.playerStateEvents.add(playerStateEvent);
+		if ((player != null) && this.playerStateWatchedPlayers.add(player)) {
+			// retail checks these when the state changes, in the same call: SetPlayerState(gold, 600) runs the
+			// handler before SetPlayerState returns, and 600 then 700 fires twice (parity suite campaign_natives).
+			// The tick poll in updateStep stays for states the notifier does not report.
+			player.addStateListener(new CPlayerStateListener() {
+				@Override
+				public void goldChanged() {
+					checkPlayerStateEvents(player);
+				}
+
+				@Override
+				public void lumberChanged() {
+					checkPlayerStateEvents(player);
+				}
+
+				@Override
+				public void foodChanged() {
+					checkPlayerStateEvents(player);
+				}
+
+				@Override
+				public void upkeepChanged() {
+					checkPlayerStateEvents(player);
+				}
+
+				@Override
+				public void heroDeath() {
+				}
+
+				@Override
+				public void heroTokensChanged() {
+					checkPlayerStateEvents(player);
+				}
+			});
+		}
 		return new RemovableTriggerEvent(trigger) {
 			@Override
 			public void remove() {
@@ -1226,7 +1397,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
 	private List<CGlobalEvent> getOrCreateEventList(final JassGameEventsWar3 eventType) {
 		List<CGlobalEvent> eventList = this.eventTypeToEvents.get(eventType);
 		if (eventList == null) {
-			eventList = new ArrayList<>();
+			eventList = new com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.EventRegistrationList<>();
 			this.eventTypeToEvents.put(eventType, eventList);
 		}
 		return eventList;
@@ -1256,11 +1427,16 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
 
 	public void fireSpellEventsNoTarget(final JassGameEventsWar3 eventId, final CAbility spellAbility,
 			final CUnit spellAbilityUnit) {
+		fireSpellEventsNoTarget(eventId, spellAbility, spellAbilityUnit, true);
+	}
+
+	public void fireSpellEventsNoTarget(final JassGameEventsWar3 eventId, final CAbility spellAbility,
+			final CUnit spellAbilityUnit, final boolean casterIsTarget) {
 		final List<CGlobalEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
 			for (final CGlobalEvent event : eventList) {
 				event.fire(spellAbilityUnit, CommonTriggerExecutionScope.unitSpellNoTargetScope(eventId,
-						event.getTrigger(), spellAbility, spellAbilityUnit, spellAbility.getAlias()));
+						event.getTrigger(), spellAbility, spellAbilityUnit, spellAbility.getAlias(), casterIsTarget));
 			}
 		}
 	}
@@ -1653,7 +1829,9 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
 		this.postUpdateCallbacks.add(new Runnable() {
 			@Override
 			public void run() {
-				for (final CUnit unit : getUnits()) {
+				// including units made this tick (parity campaign undeadx07a: the intro makes Arthas unable to use
+				// Unholy Aura in the tick it creates him)
+				for (final CUnit unit : new ArrayList<>(getUnitsIncludingPending())) {
 					if (unit.getPlayerIndex() == player.getId()) {
 						unit.checkDisabledAbilities(CSimulation.this, disable);
 					}

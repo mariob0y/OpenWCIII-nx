@@ -264,7 +264,20 @@ public class CWorldCollision {
 	}
 
 	public void enumDestructablesInRect(final Rectangle rect, final CDestructableEnumFunction callback) {
-		this.destructablesForEnum.intersect(rect, this.destructableEnumIntersector.reset(callback));
+		// a callback may enumerate again (EnumDestructablesInRect inside an enum action): the shared intersector
+		// is then busy and keeps its own set of reported destructables
+		final DestructableEnumIntersector intersector = this.destructableEnumIntersector.busy
+				? new DestructableEnumIntersector()
+				: this.destructableEnumIntersector;
+		intersector.reset(callback);
+		intersector.busy = true;
+		try {
+			this.destructablesForEnum.intersect(rect, intersector);
+		}
+		finally {
+			intersector.busy = false;
+			intersector.reported.clear();
+		}
 	}
 
 	public void enumDestructablesInRange(final float x, final float y, final float radius,
@@ -440,18 +453,31 @@ public class CWorldCollision {
 
 	private static final class DestructableEnumIntersector implements QuadtreeIntersector<CDestructable> {
 		private CDestructableEnumFunction consumerDelegate;
+		/**
+		 * A destructable whose bounds cross several quadtree nodes is met once in each; it is reported once
+		 * (parity suite ai_and_economy counted 2117 destructables on a map with 1411).
+		 */
+		private final Set<CDestructable> reported = new HashSet<>();
+		private boolean busy;
+		private boolean done;
 
 		public DestructableEnumIntersector reset(final CDestructableEnumFunction consumerDelegate) {
 			this.consumerDelegate = consumerDelegate;
+			this.reported.clear();
+			this.done = false;
 			return this;
 		}
 
 		@Override
 		public boolean onIntersect(final CDestructable intersectingObject) {
-//			if (intersectingObject.isHidden()) { // at time of writing CDestructable did not have isHidden(), uncomment when available
-//				return false;
-//			}
-			return this.consumerDelegate.call(intersectingObject);
+			if (this.done) {
+				return true;
+			}
+			if (this.reported.add(intersectingObject)) {
+				this.done = this.consumerDelegate.call(intersectingObject);
+				return this.done;
+			}
+			return false;
 		}
 	}
 

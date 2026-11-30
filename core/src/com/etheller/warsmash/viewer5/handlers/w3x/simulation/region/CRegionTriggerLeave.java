@@ -23,7 +23,7 @@ public class CRegionTriggerLeave {
 	public void fire(final CUnit unit, final CRegion region) {
 		final CommonTriggerExecutionScope eventScope = CommonTriggerExecutionScope.unitLeaveRegionScope(
 				JassGameEventsWar3.EVENT_GAME_LEAVE_REGION, this.trigger, TriggerExecutionScope.EMPTY, unit, region);
-		this.globalScope.queueTrigger(this.filter,
+		this.globalScope.queueTriggerNextTick(this.filter,
 				CommonTriggerExecutionScope.filterScope(TriggerExecutionScope.EMPTY, unit), this.trigger, eventScope,
 				eventScope);
 	}

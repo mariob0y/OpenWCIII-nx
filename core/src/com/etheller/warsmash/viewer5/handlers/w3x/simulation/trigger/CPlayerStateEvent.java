@@ -33,6 +33,10 @@ public class CPlayerStateEvent extends VariableEvent {
 		this.state = state;
 	}
 
+	public CPlayer getPlayer() {
+		return this.player;
+	}
+
 	public void update(final CSimulation simulation) {
 		if (this.player == null) {
 			return;

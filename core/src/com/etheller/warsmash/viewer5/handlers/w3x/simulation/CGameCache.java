@@ -38,15 +38,57 @@ public final class CGameCache implements CHandle {
 
 	private final String name;
 	private final int handleId;
-	private final Map<String, Map<String, Integer>> integers = new HashMap<>();
-	private final Map<String, Map<String, Float>> reals = new HashMap<>();
-	private final Map<String, Map<String, Boolean>> booleans = new HashMap<>();
-	private final Map<String, Map<String, String>> strings = new HashMap<>();
-	private final Map<String, Map<String, StoredUnitData>> units = new HashMap<>();
+	/**
+	 * The values, shared by every handle InitGameCache returned for this cache name: in Warcraft III each
+	 * InitGameCache call gives a new handle onto the same data (differential parity suite jass_natives).
+	 */
+	private final Data data;
+
+	private static final class Data {
+		private final Map<String, Map<String, Integer>> integers = new HashMap<>();
+		private final Map<String, Map<String, Float>> reals = new HashMap<>();
+		private final Map<String, Map<String, Boolean>> booleans = new HashMap<>();
+		private final Map<String, Map<String, String>> strings = new HashMap<>();
+		private final Map<String, Map<String, StoredUnitData>> units = new HashMap<>();
+		/** FlushGameCache destroys the cache: every handle onto it then ignores stores and reads nothing. */
+		private boolean destroyed;
+	}
 
 	public CGameCache(final String name) {
+		this(name, new Data());
+	}
+
+	private CGameCache(final String name, final Data data) {
 		this.name = name;
+		this.data = data;
 		this.handleId = HANDLE_ID_COUNTER.incrementAndGet();
+	}
+
+	/** A new handle onto this cache's values, as a further InitGameCache of the same name returns. */
+	public CGameCache newHandle() {
+		return new CGameCache(this.name, this.data);
+	}
+
+	public boolean sharesDataWith(final CGameCache other) {
+		return (other != null) && (other.data == this.data);
+	}
+
+	/**
+	 * FlushGameCache: drops every value and kills the cache, so its handles stay non-null but no longer store
+	 * or read anything; InitGameCache of the same name then starts an empty cache.
+	 */
+	public void destroy() {
+		flushAll();
+		this.data.destroyed = true;
+	}
+
+	public boolean isDestroyed() {
+		return this.data.destroyed;
+	}
+
+	/** Mission and value keys are case-insensitive in Warcraft III ("Mission"/"Key" = "mission"/"KEY"). */
+	private static String norm(final String key) {
+		return key == null ? null : key.toLowerCase(java.util.Locale.ROOT);
 	}
 
 	@Override
@@ -61,108 +103,120 @@ public final class CGameCache implements CHandle {
 	// ---- integer ----
 
 	public void storeInteger(final String missionKey, final String key, final int value) {
-		getOrCreate(this.integers, missionKey).put(key, value);
+		if (this.data.destroyed) {
+			return;
+		}
+		getOrCreate(this.data.integers, norm(missionKey)).put(norm(key), value);
 	}
 
 	public int getStoredInteger(final String missionKey, final String key) {
-		final Map<String, Integer> mission = this.integers.get(missionKey);
+		final Map<String, Integer> mission = this.data.integers.get(norm(missionKey));
 		if (mission == null) {
 			return 0;
 		}
-		final Integer v = mission.get(key);
+		final Integer v = mission.get(norm(key));
 		return v != null ? v : 0;
 	}
 
 	public boolean haveStoredInteger(final String missionKey, final String key) {
-		final Map<String, Integer> mission = this.integers.get(missionKey);
-		return mission != null && mission.containsKey(key);
+		final Map<String, Integer> mission = this.data.integers.get(norm(missionKey));
+		return mission != null && mission.containsKey(norm(key));
 	}
 
 	public void flushStoredInteger(final String missionKey, final String key) {
-		final Map<String, Integer> mission = this.integers.get(missionKey);
+		final Map<String, Integer> mission = this.data.integers.get(norm(missionKey));
 		if (mission != null) {
-			mission.remove(key);
+			mission.remove(norm(key));
 		}
 	}
 
 	// ---- real ----
 
 	public void storeReal(final String missionKey, final String key, final float value) {
-		getOrCreate(this.reals, missionKey).put(key, value);
+		if (this.data.destroyed) {
+			return;
+		}
+		getOrCreate(this.data.reals, norm(missionKey)).put(norm(key), value);
 	}
 
 	public float getStoredReal(final String missionKey, final String key) {
-		final Map<String, Float> mission = this.reals.get(missionKey);
+		final Map<String, Float> mission = this.data.reals.get(norm(missionKey));
 		if (mission == null) {
 			return 0f;
 		}
-		final Float v = mission.get(key);
+		final Float v = mission.get(norm(key));
 		return v != null ? v : 0f;
 	}
 
 	public boolean haveStoredReal(final String missionKey, final String key) {
-		final Map<String, Float> mission = this.reals.get(missionKey);
-		return mission != null && mission.containsKey(key);
+		final Map<String, Float> mission = this.data.reals.get(norm(missionKey));
+		return mission != null && mission.containsKey(norm(key));
 	}
 
 	public void flushStoredReal(final String missionKey, final String key) {
-		final Map<String, Float> mission = this.reals.get(missionKey);
+		final Map<String, Float> mission = this.data.reals.get(norm(missionKey));
 		if (mission != null) {
-			mission.remove(key);
+			mission.remove(norm(key));
 		}
 	}
 
 	// ---- boolean ----
 
 	public void storeBoolean(final String missionKey, final String key, final boolean value) {
-		getOrCreate(this.booleans, missionKey).put(key, value);
+		if (this.data.destroyed) {
+			return;
+		}
+		getOrCreate(this.data.booleans, norm(missionKey)).put(norm(key), value);
 	}
 
 	public boolean getStoredBoolean(final String missionKey, final String key) {
-		final Map<String, Boolean> mission = this.booleans.get(missionKey);
+		final Map<String, Boolean> mission = this.data.booleans.get(norm(missionKey));
 		if (mission == null) {
 			return false;
 		}
-		final Boolean v = mission.get(key);
+		final Boolean v = mission.get(norm(key));
 		return v != null ? v : false;
 	}
 
 	public boolean haveStoredBoolean(final String missionKey, final String key) {
-		final Map<String, Boolean> mission = this.booleans.get(missionKey);
-		return mission != null && mission.containsKey(key);
+		final Map<String, Boolean> mission = this.data.booleans.get(norm(missionKey));
+		return mission != null && mission.containsKey(norm(key));
 	}
 
 	public void flushStoredBoolean(final String missionKey, final String key) {
-		final Map<String, Boolean> mission = this.booleans.get(missionKey);
+		final Map<String, Boolean> mission = this.data.booleans.get(norm(missionKey));
 		if (mission != null) {
-			mission.remove(key);
+			mission.remove(norm(key));
 		}
 	}
 
 	// ---- string ----
 
 	public void storeString(final String missionKey, final String key, final String value) {
-		getOrCreate(this.strings, missionKey).put(key, value != null ? value : "");
+		if (this.data.destroyed) {
+			return;
+		}
+		getOrCreate(this.data.strings, norm(missionKey)).put(norm(key), value != null ? value : "");
 	}
 
 	public String getStoredString(final String missionKey, final String key) {
-		final Map<String, String> mission = this.strings.get(missionKey);
+		final Map<String, String> mission = this.data.strings.get(norm(missionKey));
 		if (mission == null) {
 			return "";
 		}
-		final String v = mission.get(key);
+		final String v = mission.get(norm(key));
 		return v != null ? v : "";
 	}
 
 	public boolean haveStoredString(final String missionKey, final String key) {
-		final Map<String, String> mission = this.strings.get(missionKey);
-		return mission != null && mission.containsKey(key);
+		final Map<String, String> mission = this.data.strings.get(norm(missionKey));
+		return mission != null && mission.containsKey(norm(key));
 	}
 
 	public void flushStoredString(final String missionKey, final String key) {
-		final Map<String, String> mission = this.strings.get(missionKey);
+		final Map<String, String> mission = this.data.strings.get(norm(missionKey));
 		if (mission != null) {
-			mission.remove(key);
+			mission.remove(norm(key));
 		}
 	}
 
@@ -172,11 +226,11 @@ public final class CGameCache implements CHandle {
 	 * Removes all values for a given missionKey across all types including units.
 	 */
 	public void flushStoredMission(final String missionKey) {
-		this.integers.remove(missionKey);
-		this.reals.remove(missionKey);
-		this.booleans.remove(missionKey);
-		this.strings.remove(missionKey);
-		this.units.remove(missionKey);
+		this.data.integers.remove(norm(missionKey));
+		this.data.reals.remove(norm(missionKey));
+		this.data.booleans.remove(norm(missionKey));
+		this.data.strings.remove(norm(missionKey));
+		this.data.units.remove(norm(missionKey));
 	}
 
 	/**
@@ -188,12 +242,12 @@ public final class CGameCache implements CHandle {
 		if (missionKey == null) {
 			return false;
 		}
-		return hasAny(this.integers, missionKey) || hasAny(this.reals, missionKey) || hasAny(this.booleans, missionKey)
-				|| hasAny(this.strings, missionKey) || hasAny(this.units, missionKey);
+		return hasAny(this.data.integers, norm(missionKey)) || hasAny(this.data.reals, norm(missionKey)) || hasAny(this.data.booleans, norm(missionKey))
+				|| hasAny(this.data.strings, norm(missionKey)) || hasAny(this.data.units, norm(missionKey));
 	}
 
 	private static <V> boolean hasAny(final Map<String, Map<String, V>> outer, final String missionKey) {
-		final Map<String, V> mission = outer.get(missionKey);
+		final Map<String, V> mission = outer.get(norm(missionKey));
 		return (mission != null) && !mission.isEmpty();
 	}
 
@@ -201,36 +255,39 @@ public final class CGameCache implements CHandle {
 	 * Removes all values across all mission keys and types.
 	 */
 	public void flushAll() {
-		this.integers.clear();
-		this.reals.clear();
-		this.booleans.clear();
-		this.strings.clear();
-		this.units.clear();
+		this.data.integers.clear();
+		this.data.reals.clear();
+		this.data.booleans.clear();
+		this.data.strings.clear();
+		this.data.units.clear();
 	}
 
 	// ---- unit ----
 
-	public void storeUnit(final String missionKey, final String key, final StoredUnitData data) {
-		getOrCreate(this.units, missionKey).put(key, data);
+	public void storeUnit(final String missionKey, final String key, final StoredUnitData unitData) {
+		if (this.data.destroyed) {
+			return;
+		}
+		getOrCreate(this.data.units, norm(missionKey)).put(norm(key), unitData);
 	}
 
 	public StoredUnitData getStoredUnit(final String missionKey, final String key) {
-		final Map<String, StoredUnitData> mission = this.units.get(missionKey);
+		final Map<String, StoredUnitData> mission = this.data.units.get(norm(missionKey));
 		if (mission == null) {
 			return null;
 		}
-		return mission.get(key);
+		return mission.get(norm(key));
 	}
 
 	public boolean haveStoredUnit(final String missionKey, final String key) {
-		final Map<String, StoredUnitData> mission = this.units.get(missionKey);
-		return mission != null && mission.containsKey(key);
+		final Map<String, StoredUnitData> mission = this.data.units.get(norm(missionKey));
+		return mission != null && mission.containsKey(norm(key));
 	}
 
 	public void flushStoredUnit(final String missionKey, final String key) {
-		final Map<String, StoredUnitData> mission = this.units.get(missionKey);
+		final Map<String, StoredUnitData> mission = this.data.units.get(norm(missionKey));
 		if (mission != null) {
-			mission.remove(key);
+			mission.remove(norm(key));
 		}
 	}
 
@@ -255,11 +312,11 @@ public final class CGameCache implements CHandle {
 
 			// integers
 			int totalInts = 0;
-			for (final Map<String, Integer> map : this.integers.values()) {
+			for (final Map<String, Integer> map : this.data.integers.values()) {
 				totalInts += map.size();
 			}
 			out.writeInt(totalInts);
-			for (final Map.Entry<String, Map<String, Integer>> missionEntry : this.integers.entrySet()) {
+			for (final Map.Entry<String, Map<String, Integer>> missionEntry : this.data.integers.entrySet()) {
 				for (final Map.Entry<String, Integer> entry : missionEntry.getValue().entrySet()) {
 					out.writeUTF(missionEntry.getKey());
 					out.writeUTF(entry.getKey());
@@ -269,11 +326,11 @@ public final class CGameCache implements CHandle {
 
 			// reals
 			int totalReals = 0;
-			for (final Map<String, Float> map : this.reals.values()) {
+			for (final Map<String, Float> map : this.data.reals.values()) {
 				totalReals += map.size();
 			}
 			out.writeInt(totalReals);
-			for (final Map.Entry<String, Map<String, Float>> missionEntry : this.reals.entrySet()) {
+			for (final Map.Entry<String, Map<String, Float>> missionEntry : this.data.reals.entrySet()) {
 				for (final Map.Entry<String, Float> entry : missionEntry.getValue().entrySet()) {
 					out.writeUTF(missionEntry.getKey());
 					out.writeUTF(entry.getKey());
@@ -283,11 +340,11 @@ public final class CGameCache implements CHandle {
 
 			// booleans
 			int totalBools = 0;
-			for (final Map<String, Boolean> map : this.booleans.values()) {
+			for (final Map<String, Boolean> map : this.data.booleans.values()) {
 				totalBools += map.size();
 			}
 			out.writeInt(totalBools);
-			for (final Map.Entry<String, Map<String, Boolean>> missionEntry : this.booleans.entrySet()) {
+			for (final Map.Entry<String, Map<String, Boolean>> missionEntry : this.data.booleans.entrySet()) {
 				for (final Map.Entry<String, Boolean> entry : missionEntry.getValue().entrySet()) {
 					out.writeUTF(missionEntry.getKey());
 					out.writeUTF(entry.getKey());
@@ -297,11 +354,11 @@ public final class CGameCache implements CHandle {
 
 			// strings
 			int totalStrings = 0;
-			for (final Map<String, String> map : this.strings.values()) {
+			for (final Map<String, String> map : this.data.strings.values()) {
 				totalStrings += map.size();
 			}
 			out.writeInt(totalStrings);
-			for (final Map.Entry<String, Map<String, String>> missionEntry : this.strings.entrySet()) {
+			for (final Map.Entry<String, Map<String, String>> missionEntry : this.data.strings.entrySet()) {
 				for (final Map.Entry<String, String> entry : missionEntry.getValue().entrySet()) {
 					out.writeUTF(missionEntry.getKey());
 					out.writeUTF(entry.getKey());
@@ -311,11 +368,11 @@ public final class CGameCache implements CHandle {
 
 			// units
 			int totalUnits = 0;
-			for (final Map<String, StoredUnitData> map : this.units.values()) {
+			for (final Map<String, StoredUnitData> map : this.data.units.values()) {
 				totalUnits += map.size();
 			}
 			out.writeInt(totalUnits);
-			for (final Map.Entry<String, Map<String, StoredUnitData>> missionEntry : this.units.entrySet()) {
+			for (final Map.Entry<String, Map<String, StoredUnitData>> missionEntry : this.data.units.entrySet()) {
 				for (final Map.Entry<String, StoredUnitData> entry : missionEntry.getValue().entrySet()) {
 					final StoredUnitData data = entry.getValue();
 					out.writeUTF(missionEntry.getKey());

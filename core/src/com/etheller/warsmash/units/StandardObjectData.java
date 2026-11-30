@@ -158,7 +158,8 @@ public class StandardObjectData {
 	private DataTable loadCachedSlk(final String path) {
 		final boolean overridden = com.etheller.warsmash.datasources.CompoundDataSource
 				.hasNonFolderOverride(this.source, path);
-		final String key = com.etheller.warsmash.util.WarsmashConstants.GAME_VERSION + "|slk|" + path.toLowerCase();
+		final String key = com.etheller.warsmash.util.WarsmashConstants.GAME_VERSION + "|"
+				+ com.etheller.warsmash.datasources.CompoundDataSource.balanceKey(this.source) + "|slk|" + path.toLowerCase();
 		if (!overridden) {
 			synchronized (READONLY_TABLE_CACHE) {
 				final DataTable cached = READONLY_TABLE_CACHE.get(key);
@@ -185,7 +186,8 @@ public class StandardObjectData {
 	private DataTable loadCachedTxt(final String path) {
 		final boolean overridden = com.etheller.warsmash.datasources.CompoundDataSource
 				.hasNonFolderOverride(this.source, path);
-		final String key = com.etheller.warsmash.util.WarsmashConstants.GAME_VERSION + "|txt|" + path.toLowerCase();
+		final String key = com.etheller.warsmash.util.WarsmashConstants.GAME_VERSION + "|"
+				+ com.etheller.warsmash.datasources.CompoundDataSource.balanceKey(this.source) + "|txt|" + path.toLowerCase();
 		if (!overridden) {
 			synchronized (READONLY_TABLE_CACHE) {
 				final DataTable cached = READONLY_TABLE_CACHE.get(key);

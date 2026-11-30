@@ -109,6 +109,10 @@ public class CPlayerUnitOrderExecutor implements CPlayerUnitOrderListener {
 		if ((this.playerIndex == unit.getPlayerIndex()) || sharedControl(unit)) {
 			if (abilityHandleId == 0) {
 				if (orderId == OrderIds.stop) {
+					// a stop order raises the issued-order events like any other (parity suite triggers_and_events)
+					unit.fireOrderEvents(this.game,
+							new com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderNoTarget(0,
+									OrderIds.stop, false));
 					unit.order(this.game, null, queue);
 				}
 				else if (orderId == OrderIds.holdposition) {
@@ -119,10 +123,46 @@ public class CPlayerUnitOrderExecutor implements CPlayerUnitOrderListener {
 					}
 				}
 			}
+			else if ((orderId == OrderIds.autoharvestgold) || (orderId == OrderIds.autoharvestlumber)) {
+				// retail turns these into a harvest order on the nearest mine / tree: GetUnitCurrentOrder then
+				// reads harvest (852018), not autoharvestgold (parity suite campaign_natives)
+				final com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget target = autoHarvestTarget(unit,
+						abilityHandleId, orderId);
+				if (target != null) {
+					unit.order(this.game,
+							new COrderTargetWidget(abilityHandleId, OrderIds.harvest, target.getHandleId(), queue),
+							queue);
+				}
+				else {
+					unit.order(this.game, new COrderNoTarget(abilityHandleId, orderId, queue), queue);
+				}
+			}
 			else {
 				unit.order(this.game, new COrderNoTarget(abilityHandleId, orderId, queue), queue);
 			}
 		}
+	}
+
+	private com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget autoHarvestTarget(final CUnit unit,
+			final int abilityHandleId, final int orderId) {
+		for (final com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility ability : unit
+				.getAbilities()) {
+			if ((ability.getHandleId() == abilityHandleId)
+					&& (ability instanceof com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityHarvest)) {
+				final com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityHarvest harvest = (com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityHarvest) ability;
+				if (orderId == OrderIds.autoharvestgold) {
+					return harvest.getGoldCapacity() > 0
+							? com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.harvest.CBehaviorReturnResources
+									.findNearestMine(unit, this.game)
+							: null;
+				}
+				return harvest.getLumberCapacity() > 0
+						? com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.harvest.CBehaviorReturnResources
+								.findNearestTree(unit, harvest, this.game, unit)
+						: null;
+			}
+		}
+		return null;
 	}
 
 	@Override

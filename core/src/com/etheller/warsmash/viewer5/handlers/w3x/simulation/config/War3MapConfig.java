@@ -38,7 +38,11 @@ public class War3MapConfig implements CPlayerAPI {
 			this.startLocations[i] = new War3MapConfigStartLoc();
 			this.players[i] = new War3MapConfigPlayer(i);
 			if (i >= (maxPlayers - 4)) {
-				this.players[i].setController(CMapControl.NEUTRAL);
+				// Warcraft III's four neutral players are creep-controlled and in play from the start
+				// (MAP_CONTROL_CREEP, PLAYER_SLOT_STATE_PLAYING: parity suites player_slots[_tft])
+				this.players[i].setController(CMapControl.CREEP);
+				this.players[i].setSlotState(
+						com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CPlayerSlotState.PLAYING);
 			}
 		}
 	}

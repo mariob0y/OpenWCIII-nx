@@ -2196,6 +2196,11 @@ public class MenuUI {
 					localPlayerIndex = i;
 				}
 			}
+			else if (player.getController() == CMapControl.COMPUTER) {
+				// a computer player the map defines plays when the map is started directly, as in Warcraft III
+				// (GetPlayerSlotState = PLAYER_SLOT_STATE_PLAYING: parity suite player_slots)
+				player.setSlotState(CPlayerSlotState.PLAYING);
+			}
 		}
 		if (localPlayerIndex == -1) {
 			localPlayerIndex = 0;

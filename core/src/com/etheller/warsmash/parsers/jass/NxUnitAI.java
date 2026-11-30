@@ -290,6 +290,9 @@ public final class NxUnitAI {
 				"Asal", "Acha", "Abrf", "Arav", "Asb1", "Asb2", "Asb3", "Aetf", "Amel", "Adec", "Aave", "Asph",
 				"Ablp", "Absp", "AHab", "AHbh", "AHad", "AHer", "AOcr", "AOre", "AEev", "AUts", "AEah", "AEar",
 				"AUau", "AIrc", "ANrn", "ANsk");
+		// Detonate kills the wisp: never on its own (parity campaign orc04: our AI detonated two harvesting wisps
+		// in the first 2 s; retail has no deaths)
+		kinds(Kind.SKIP, "Adtn");
 	}
 
 	static final class Spell {

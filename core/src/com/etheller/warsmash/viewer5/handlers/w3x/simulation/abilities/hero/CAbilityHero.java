@@ -193,7 +193,12 @@ public class CAbilityHero extends AbstractCAbility {
 	protected void innerCheckCanUse(final CSimulation game, final CUnit unit, final int orderId,
 			final AbilityActivationReceiver receiver) {
 		final War3ID orderIdAsRawtype = new War3ID(orderId);
-		if (this.skillsAvailable.contains(orderIdAsRawtype)) {
+		if (this.skillsAvailable.contains(orderIdAsRawtype)
+				&& game.getPlayer(unit.getPlayerIndex()).isAbilityDisabled(orderIdAsRawtype)) {
+			// SetPlayerAbilityAvailable(false) keeps the hero from learning the skill (parity hero_progression)
+			receiver.disabled();
+		}
+		else if (this.skillsAvailable.contains(orderIdAsRawtype)) {
 			if (this.skillPoints > 0) {
 				final CAbilityData abilityData = game.getAbilityData();
 				final int priorLevel = unit.getAbilityLevel(orderIdAsRawtype);
@@ -308,11 +313,21 @@ public class CAbilityHero extends AbstractCAbility {
 
 	private void levelUpHero(final CSimulation simulation, final CUnit unit, boolean showEffect) {
 		final CGameplayConstants gameplayConstants = simulation.getGameplayConstants();
-		while ((this.heroLevel < gameplayConstants.getMaxHeroLevel())
+		final int maxHeroLevel = gameplayConstants.getMaxHeroLevel();
+		boolean leveled = false;
+		while ((this.heroLevel < maxHeroLevel)
 				&& (this.xp >= gameplayConstants.getNeedHeroXPSum(this.heroLevel))) {
 			this.heroLevel++;
 			this.skillPoints++;
 			calculateDerivatedFields(simulation, unit);
+			leveled = true;
+		}
+		// Warcraft III 1.31 (parity suite hero_progression): a hero at the maximum level keeps no experience
+		// beyond that level's threshold, and gaining several levels at once raises one level event
+		if (this.heroLevel >= maxHeroLevel) {
+			this.xp = Math.min(this.xp, gameplayConstants.getNeedHeroXPSum(maxHeroLevel - 1));
+		}
+		if (leveled) {
 			simulation.unitGainLevelEvent(unit, showEffect);
 		}
 	}
@@ -354,14 +369,13 @@ public class CAbilityHero extends AbstractCAbility {
 		final CGameplayConstants gameplayConstants = simulation.getGameplayConstants();
 		final int clampedLevel = Math.max(1, Math.min(level, gameplayConstants.getMaxHeroLevel()));
 		final int neededTotalXp = gameplayConstants.getNeedHeroXPSum(clampedLevel - 1);
-		if (this.xp < neededTotalXp) {
-			addXp(simulation, unit,
-					(int) Math.ceil(
-							(neededTotalXp - this.xp) / simulation.getPlayer(unit.getPlayerIndex()).getHandicapXP()),
-					showEffect);
-		}
-		else if (clampedLevel < this.heroLevel) {
-			stripHeroLevel(simulation, unit, this.heroLevel - clampedLevel);
+		// SetHeroLevel only raises a hero in Warcraft III; a lower level is ignored (parity hero_progression)
+		// it sets the experience to the level's total, whatever the player's XP handicap (parity campaign
+		// undeadx07interlude: with the handicap at 0, SetHeroLevelBJ(Anub'arak, 2) reads level 2 and 200 XP)
+		if ((this.xp < neededTotalXp) && !this.xpSuspended) {
+			this.xp = neededTotalXp;
+			levelUpHero(simulation, unit, showEffect);
+			unit.internalPublishHeroStatsChanged();
 		}
 	}
 

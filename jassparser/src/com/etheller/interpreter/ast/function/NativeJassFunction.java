@@ -41,6 +41,38 @@ public class NativeJassFunction {
 
 	public final JassValue call(final List<JassValue> arguments, final GlobalScope globalScope,
 			final TriggerExecutionScope triggerScope) {
+		final JassValue result = callImplementation(nullArgumentsAsNullHandles(arguments), globalScope, triggerScope);
+		if ((result == null) && (this.returnType != JassType.NOTHING)) {
+			// a native that returns nothing where its declaration promises a value gives the type's null value
+			// (false, 0, null handle) as Warcraft III does, instead of an empty stack slot that kills the thread
+			return this.returnType.getNullValue();
+		}
+		return result;
+	}
+
+	/**
+	 * The JASS literal {@code null} reaches natives as a Java null; give handle parameters their type's null
+	 * handle instead, so that natives read it as "no unit" (GetHandleId(null) = 0) rather than failing.
+	 */
+	private List<JassValue> nullArgumentsAsNullHandles(final List<JassValue> arguments) {
+		List<JassValue> fixed = arguments;
+		for (int i = 0, n = Math.min(arguments.size(), this.parameters.size()); i < n; i++) {
+			if (arguments.get(i) == null) {
+				final JassParameter parameter = this.parameters.get(i);
+				final JassValue nullValue = parameter == null ? null : parameter.getType().getNullValue();
+				if (nullValue != null) {
+					if (fixed == arguments) {
+						fixed = new java.util.ArrayList<>(arguments);
+					}
+					fixed.set(i, nullValue);
+				}
+			}
+		}
+		return fixed;
+	}
+
+	private JassValue callImplementation(final List<JassValue> arguments, final GlobalScope globalScope,
+			final TriggerExecutionScope triggerScope) {
 		if (arguments.size() != this.parameters.size()) {
 			throw new JassException(globalScope, "Invalid number of arguments passed to function: " + arguments.size()
 					+ " != " + this.parameters.size(), null);

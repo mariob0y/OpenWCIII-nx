@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.abi
 import com.etheller.warsmash.util.JavaCompat;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -36,7 +37,15 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbilityGenericSingle
 	private Map<String, Object> localStore;
 
 	private Set<CUnit> auraGroup;
-	private int loopTick = 0;
+	// Warcraft III 1.31 (parity suite aura_move_speed and its probes): an aura's bonus lasts a while after its last
+	// refresh. A sweep every ENTER_GROUP_TICKS refreshes the units in range; a unit no sweep refreshed for
+	// BUFF_DURATION_TICKS loses it (Unholy Aura made unavailable with SetPlayerAbilityAvailable stops sweeping, and the
+	// hero keeps the bonus until between 3.5 and 4 s later; campaign undeadx07a's intro walks Arthas the same way).
+	private final Map<CUnit, Integer> lastRefreshTick = new HashMap<>();
+	private int nextSweepTick;
+	private int addTick = -1;
+	private int pendingLevelTick = -1;
+	private static final int SAME_TICK_LEVEL_LAG_TICKS = (int) (2.0 / WarsmashConstants.SIMULATION_STEP_TIME) + 1;
 
 	private static final Rectangle recycleRect = new Rectangle();
 	private EnumSet<CTargetType> targetsAllowed = null;
@@ -57,9 +66,8 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbilityGenericSingle
 	private final boolean grantsAttackDamage;
 	private float researchDamageBonus;
 
-	private final int LEAVE_GROUP_TICKS = (int) (3 / WarsmashConstants.SIMULATION_STEP_TIME);
-	private final int ENTER_GROUP_TICKS = (int) (0.4 / WarsmashConstants.SIMULATION_STEP_TIME);
-	private final int RESET_GROUP_TICKS = LEAVE_GROUP_TICKS * 2;
+	private static final int ENTER_GROUP_TICKS = (int) (0.4 / WarsmashConstants.SIMULATION_STEP_TIME);
+	private static final int BUFF_DURATION_TICKS = (int) (4.0 / WarsmashConstants.SIMULATION_STEP_TIME);
 
 	// ⚡ Bolt: Cache enum function to prevent per-tick garbage collection overhead
 	private CSimulation tickGame;
@@ -67,8 +75,11 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbilityGenericSingle
 	private final CUnitEnumFunction enterAuraEnumFunction = new CUnitEnumFunction() {
 		@Override
 		public boolean call(final CUnit enumUnit) {
-			if (!auraGroup.contains(enumUnit) && isEligible(tickGame, tickUnit, enumUnit)) {
-				addUnitToAura(tickGame, enumUnit);
+			if (isEligible(tickGame, tickUnit, enumUnit)) {
+				if (!auraGroup.contains(enumUnit)) {
+					addUnitToAura(tickGame, enumUnit);
+				}
+				lastRefreshTick.put(enumUnit, tickGame.getGameTurnTick());
 			}
 			return false;
 		}
@@ -188,6 +199,19 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbilityGenericSingle
 		localStore.put(ABLocalStoreKeys.CURRENTLEVEL, level);
 		targetsAllowed = levelData.get(getLevel() - 1).getTargetsAllowed();
 		range = levelData.get(getLevel() - 1).getArea();
+		// learned and levelled in the same tick (CreateUnit, SetHeroLevel, three SelectHeroSkill): the units keep
+		// the first level's bonus for about 2 s (parity suite aura_move_speed: 264, not 312, for 2 s after a level 3
+		// Unholy Aura is learned that way; a level learned in a later tick shows at once)
+		if ((game != null) && (this.auraGroup != null) && !this.auraGroup.isEmpty()
+				&& (game.getGameTurnTick() == this.addTick)) {
+			this.pendingLevelTick = this.addTick + SAME_TICK_LEVEL_LAG_TICKS;
+			return;
+		}
+		this.pendingLevelTick = -1;
+		applyLevelStats();
+	}
+
+	private void applyLevelStats() {
 		this.targetMelee = false;
 		this.targetRange = false;
 		for (StatBuffFromDataField statBuff : this.statBuffDataFields) {
@@ -256,8 +280,10 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbilityGenericSingle
 					}
 				}
 			}
-			for (CUnit unitA : auraGroup) {
-				unitA.computeDerivedFields(statBuff.getBuff().getBuffType());
+			if (auraGroup != null) {
+				for (CUnit unitA : auraGroup) {
+					unitA.computeDerivedFields(statBuff.getBuff().getBuffType());
+				}
 			}
 		}
 		if (this.rangeOverride != null) {
@@ -287,32 +313,57 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbilityGenericSingle
 
 	@Override
 	public void onAdd(CSimulation game, CUnit unit) {
-		if (this.buffId != null) {
+		if ((this.buffId != null) && (this.buff == null)) {
 			this.buff = new ABGenericAuraBuff(game.getHandleIdAllocator().createId(), this.buffId, unit);
 		}
 		game.getAbilityData().createAbility(getAlias(), game.getHandleIdAllocator().createId());
-		auraGroup = new HashSet<>();
-		localStore.put(ABLocalStoreKeys.AURAGROUP, auraGroup);
+		if (this.auraGroup == null) {
+			this.auraGroup = new HashSet<>();
+			localStore.put(ABLocalStoreKeys.AURAGROUP, auraGroup);
+		}
 		this.fx = game.createPersistentSpellEffectOnUnit(unit, this.getAlias(), CEffectType.TARGET);
+		// the source has the bonus the moment the aura is learned or enabled; other units get it at the first sweep,
+		// a sweep period later (a Crypt Lord next to a hero whose aura was disabled 0.05 s after it was learned never
+		// got it)
+		final int now = game.getGameTurnTick();
+		this.addTick = now;
+		if (isEligible(game, unit, unit)) {
+			if (!this.auraGroup.contains(unit)) {
+				addUnitToAura(game, unit);
+			}
+			this.lastRefreshTick.put(unit, now);
+		}
+		this.nextSweepTick = now + ENTER_GROUP_TICKS;
 	}
 
 	@Override
 	public void onRemove(CSimulation game, CUnit unit) {
-		emptyAura(game, unit);
 		this.fx.remove();
+		if (!isDisabled() && (this.auraGroup != null)) {
+			emptyAura(game, unit);
+		}
+		// disabled (SetPlayerAbilityAvailable, an unmet requirement): the bonuses given run out in onTick
+	}
+
+	@Override
+	public void onRemoveDisabled(CSimulation game, CUnit unit) {
+		super.onRemoveDisabled(game, unit);
+		if (this.auraGroup != null) {
+			emptyAura(game, unit);
+		}
 	}
 
 	@Override
 	public void onTick(CSimulation game, CUnit unit) {
-		if (loopTick % LEAVE_GROUP_TICKS == 0) {
-			List<CUnit> unitList = new ArrayList<>(auraGroup);
-			for (CUnit iter : unitList) {
-				if (!isEligible(game, unit, iter)) {
-					removeUnitFromAura(game, iter);
-				}
-			}
+		if (this.auraGroup == null) {
+			return;
 		}
-		if (loopTick % ENTER_GROUP_TICKS == 0) {
+		final int now = game.getGameTurnTick();
+		if ((this.pendingLevelTick >= 0) && (now >= this.pendingLevelTick)) {
+			this.pendingLevelTick = -1;
+			applyLevelStats();
+		}
+		if (!isDisabled() && (now >= this.nextSweepTick)) {
 			if (this.grantsAttackDamage) {
 				final float bonus = game.getUpgradeData().getAuraDamageBonus(unit.getUnitType(),
 						game.getPlayer(unit.getPlayerIndex()), getAlias(), getCode());
@@ -329,10 +380,17 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbilityGenericSingle
 			game.getWorldCollision().enumUnitsInRect(recycleRect, enterAuraEnumFunction);
 			this.tickGame = null;
 			this.tickUnit = null;
+			this.nextSweepTick = now + ENTER_GROUP_TICKS;
 		}
-		loopTick++;
-		loopTick = loopTick % (RESET_GROUP_TICKS);
-
+		if (!this.auraGroup.isEmpty()) {
+			List<CUnit> unitList = new ArrayList<>(auraGroup);
+			for (CUnit iter : unitList) {
+				final Integer refreshed = this.lastRefreshTick.get(iter);
+				if ((refreshed == null) || ((now - refreshed) >= BUFF_DURATION_TICKS) || iter.isDead()) {
+					removeUnitFromAura(game, iter);
+				}
+			}
+		}
 	}
 
 	public void emptyAura(CSimulation game, CUnit unit) {
@@ -366,6 +424,7 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbilityGenericSingle
 			}
 		}
 		auraGroup.remove(unit);
+		lastRefreshTick.remove(unit);
 	}
 
 	@Override

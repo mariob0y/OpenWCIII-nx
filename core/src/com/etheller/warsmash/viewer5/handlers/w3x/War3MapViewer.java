@@ -44,6 +44,7 @@ import com.badlogic.gdx.math.collision.BoundingBox;
 import com.badlogic.gdx.math.collision.Ray;
 import com.etheller.warsmash.common.FetchDataTypeName;
 import com.etheller.warsmash.common.LoadGenericCallback;
+import com.etheller.warsmash.datasources.BalanceOverlayDataSource;
 import com.etheller.warsmash.datasources.CompoundDataSource;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.datasources.MpqDataSource;
@@ -419,7 +420,8 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 			final String path = MAP_SLK_PATHS[i];
 			final boolean overridden = com.etheller.warsmash.datasources.CompoundDataSource
 					.hasNonFolderOverride(this.dataSource, path);
-			final String cacheKey = WarsmashConstants.GAME_VERSION + "|" + path.toLowerCase();
+			final String cacheKey = WarsmashConstants.GAME_VERSION + "|" + CompoundDataSource.balanceKey(this.dataSource)
+					+ "|" + path.toLowerCase();
 			if (!overridden) {
 				final MappedData cached = BASE_SLK_CACHE.get(cacheKey);
 				if (cached != null) {
@@ -442,7 +444,8 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 			for (int k = 0; k < parseTotal; k++) {
 				final int slot = toParseIndices[k];
 				if (cacheable[slot]) {
-					final String cacheKey = WarsmashConstants.GAME_VERSION + "|" + MAP_SLK_PATHS[slot].toLowerCase();
+					final String cacheKey = WarsmashConstants.GAME_VERSION + "|"
+							+ CompoundDataSource.balanceKey(this.dataSource) + "|" + MAP_SLK_PATHS[slot].toLowerCase();
 					BASE_SLK_CACHE.put(cacheKey, parsed[slot]);
 				}
 			}
@@ -641,6 +644,32 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 
 	public static War3Map beginLoadingMap(final DataSource gameDataSource, final String mapFilePath)
 			throws IOException {
+		final War3Map map = beginLoadingMapFile(gameDataSource, mapFilePath);
+		applyPlayerSlotLayout(map);
+		return map;
+	}
+
+	/**
+	 * Warcraft III 1.31 plays a map saved in the old 12-player format (map information before version 28)
+	 * with the old slot layout: 12 players, neutral hostile 12, victim 13, extra 14, passive 15, with
+	 * Player(24..27) the same players as Player(12..15); newer maps get all 28 slots (differential parity
+	 * suites player_slots and player_slots_tft).
+	 */
+	public static void applyPlayerSlotLayout(final War3Map map) {
+		if ((map == null) || (WarsmashConstants.CONFIGURED_MAX_PLAYERS != 28)) {
+			return;
+		}
+		try {
+			WarsmashConstants.MAX_PLAYERS = (map.readMapInformation().getVersion() < 28) ? 16
+					: WarsmashConstants.CONFIGURED_MAX_PLAYERS;
+		}
+		catch (final IOException | RuntimeException e) {
+			WarsmashConstants.MAX_PLAYERS = WarsmashConstants.CONFIGURED_MAX_PLAYERS;
+		}
+	}
+
+	private static War3Map beginLoadingMapFile(final DataSource gameDataSource, final String mapFilePath)
+			throws IOException {
 		if (gameDataSource.has(mapFilePath)) {
 			return new War3Map(gameDataSource, mapFilePath);
 		}
@@ -734,15 +763,34 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		if (gameDataSet <= 0) {
 			gameDataSet = w3iFile.hasFlag(War3MapW3iFlags.MELEE_MAP) ? 2 : 1;
 		}
-		if (gameDataSet == 1) {
-			// Custom data
-			dataSources.add(new SubdirDataSource(compoundDataSource, "Custom_V" + WarsmashConstants.GAME_VERSION + "\\"));
-		}
-		else {
-			// Melee data
-			dataSources.add(new SubdirDataSource(compoundDataSource, "Melee_V" + WarsmashConstants.GAME_VERSION + "\\"));
+		final int balanceVersion = balanceDataVersion(war3Map, w3iFile);
+		final String balanceKind = (gameDataSet == 1) ? "custom" : "melee";
+		// MPQ-era installs keep the balance tables in Custom_V#, Melee_V# folders
+		dataSources.add(new SubdirDataSource(compoundDataSource,
+				(gameDataSet == 1 ? "Custom_V" : "Melee_V") + balanceVersion + "\\"));
+		// 1.31 CASC installs keep them in _balance/<kind>_v#.w3mod (Frozen Throne melee uses the stock files)
+		if (war3Map.getGameDataSource() != null) {
+			dataSources.add(new BalanceOverlayDataSource(war3Map.getGameDataSource(),
+					"_balance/" + balanceKind + "_v" + balanceVersion + ".w3mod/", balanceKind + "_v" + balanceVersion,
+					war3Map.getMapContentsDataSource()));
 		}
 		return new CompoundDataSource(dataSources);
+	}
+
+	/**
+	 * Which game's balance a map plays with: 0 for Reign of Chaos, 1 for The Frozen Throne. Newer map
+	 * information files (format 31+) say so; older ones go by the file: a {@code .w3m} map is a Reign of Chaos
+	 * map even in a Frozen Throne install. Never above the installed game version.
+	 */
+	static int balanceDataVersion(final War3Map war3Map, final War3MapW3i w3iFile) {
+		int version;
+		if ((w3iFile.getVersion() > 30) && (w3iFile.getGameDataVersion() >= 0)) {
+			version = (w3iFile.getGameDataVersion() >= 1) ? 1 : 0;
+		}
+		else {
+			version = war3Map.isExpansionMapFile() ? 1 : 0;
+		}
+		return Math.min(version, WarsmashConstants.GAME_VERSION);
 	}
 
 	private AsyncPreloadResult preloadMapData(final War3Map war3Map, final War3MapW3i w3iFile, final WTS preloadedWts,
@@ -758,11 +806,14 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		result.terrainPathing = war3Map.readPathing();
 		completedSteps.incrementAndGet();
 
+		// read the object data through the tileset/balance source, as the synchronous path does after
+		// mapMpq.setDataSource(tilesetSource): reading it through the map's base source dropped the balance
+		// overlay, so a Reign of Chaos map got Frozen Throne unit stats (parity suite combat_mechanics)
 		if (preloadedWts != null) {
-			result.allObjectData = war3Map.readModifications(preloadedWts);
+			result.allObjectData = Warcraft3MapRuntimeObjectData.load(result.tilesetSource, true, preloadedWts);
 		}
 		else {
-			result.allObjectData = war3Map.readModifications();
+			result.allObjectData = Warcraft3MapRuntimeObjectData.load(result.tilesetSource, true);
 		}
 		completedSteps.incrementAndGet();
 		return result;
@@ -4059,6 +4110,16 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 							}
 						}, War3MapViewer.this.terrain.pathingGrid, War3MapViewer.this.terrain.getEntireMap(),
 						War3MapViewer.this.seededRandom, War3MapViewer.this.commandErrorListener);
+				final boolean expansionRules = balanceDataVersion(War3MapViewer.this.mapMpq, w3iFile) >= 1;
+				War3MapViewer.this.simulation.getGameplayConstants().setExpansionRules(expansionRules);
+				// the food ceiling is not in the game data: 90 under Reign of Chaos rules, 100 under Frozen Throne
+				// rules (parity suites ai_and_economy, player_slots, player_slots_tft)
+				for (int i = 0; i < WarsmashConstants.MAX_PLAYERS; i++) {
+					final CPlayer player = War3MapViewer.this.simulation.getPlayer(i);
+					if (player != null) {
+						player.setFoodCapCeiling(expansionRules ? 100 : 90);
+					}
+				}
 			});
 
 			this.loadMapTasks.add(() -> {

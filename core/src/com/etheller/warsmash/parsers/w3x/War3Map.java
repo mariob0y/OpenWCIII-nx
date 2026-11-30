@@ -45,8 +45,12 @@ public class War3Map implements DataSource, AutoCloseable {
 	private CompoundDataSource baseDataSource;
 	private DataSource dataSource;
 	private DataSource internalMpqContentsDataSource;
+	private final DataSource gameDataSource;
+	private final String mapFileName;
 
 	public War3Map(final DataSource dataSource, final String mapFileName) {
+		this.gameDataSource = dataSource;
+		this.mapFileName = mapFileName;
 		try {
 			// Slightly complex. Here's the theory:
 			// 1.) Copy map into RAM
@@ -68,6 +72,8 @@ public class War3Map implements DataSource, AutoCloseable {
 	}
 
 	public War3Map(final DataSource dataSource, final File mapFileName) {
+		this.gameDataSource = dataSource;
+		this.mapFileName = mapFileName.getName();
 		try {
 			if (mapFileName.isDirectory()) {
 				this.internalMpqContentsDataSource = new FolderDataSource(mapFileName.toPath());
@@ -225,6 +231,24 @@ public class War3Map implements DataSource, AutoCloseable {
 
 	public DataSource getCompoundDataSource() {
 		return this.baseDataSource;
+	}
+
+	/** The game's own files, without the map. */
+	public DataSource getGameDataSource() {
+		return this.gameDataSource;
+	}
+
+	/** The map archive's (or folder's) own files. */
+	public DataSource getMapContentsDataSource() {
+		return this.internalMpqContentsDataSource;
+	}
+
+	/**
+	 * True for a Frozen Throne map: a {@code .w3x} file (a {@code .w3m} is a Reign of Chaos map), as
+	 * Warcraft III 1.31 decides when the map's information file does not say which data set it uses.
+	 */
+	public boolean isExpansionMapFile() {
+		return (this.mapFileName != null) && this.mapFileName.toLowerCase(java.util.Locale.ROOT).endsWith(".w3x");
 	}
 
 	/** The source this map reads through: the map and game files, plus the tileset's once it is set. */

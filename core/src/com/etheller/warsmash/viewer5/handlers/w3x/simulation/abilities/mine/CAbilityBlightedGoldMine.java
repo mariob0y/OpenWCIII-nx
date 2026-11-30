@@ -30,6 +30,7 @@ public class CAbilityBlightedGoldMine extends CAbilityOverlayedMine {
 	private final Vector2[] minerLocs;
 	private int currentActiveMinerCount;
 	private int lastIncomeTick;
+	private boolean mining;
 
 	private final List<SimulationRenderComponent> spellEffects = new ArrayList<>();
 
@@ -79,9 +80,17 @@ public class CAbilityBlightedGoldMine extends CAbilityOverlayedMine {
 
 	@Override
 	public void onTick(final CSimulation game, final CUnit unit) {
+		if ((this.currentActiveMinerCount > 0) && !this.mining) {
+			// the first payout comes an interval after an acolyte starts, not an interval after the game started
+			// (parity campaign undead05: five acolytes ordered at the start have 10 gold at 2 s, not 20)
+			this.lastIncomeTick = game.getGameTurnTick();
+		}
+		this.mining = this.currentActiveMinerCount > 0;
 		if (this.currentActiveMinerCount > 0) {
+			// each acolyte adds the same share: 5 of 5 miners earn every interval, 3 of 5 every 5/3 intervals (an
+			// integer division here made 3 acolytes earn as much as 5)
 			final float currentInterval = this.intervalDuration
-					* (this.maxNumberOfMiners / this.currentActiveMinerCount);
+					* (this.maxNumberOfMiners / (float) this.currentActiveMinerCount);
 			final int nextIncomeTick = this.lastIncomeTick
 					+ (int) (currentInterval / WarsmashConstants.SIMULATION_STEP_TIME);
 			final int currentTurnTick = game.getGameTurnTick();

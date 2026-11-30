@@ -282,21 +282,18 @@ public class CGameplayConstants {
 		this.grantNormalXPFormulaB = miscData.getFieldValue("GrantNormalXPFormulaB");
 		this.grantNormalXPFormulaC = miscData.getFieldValue("GrantNormalXPFormulaC");
 
-		this.needHeroXp = parseTable(miscData.getField("NeedHeroXP"), this.needHeroXPFormulaA, this.needHeroXPFormulaB,
-				this.needHeroXPFormulaC, this.maxHeroLevel);
-		this.needHeroXpSum = new int[this.needHeroXp.length];
-		for (int i = 0; i < this.needHeroXpSum.length; i++) {
-			if (i == 0) {
-				this.needHeroXpSum[i] = this.needHeroXp[i];
-			}
-			else {
-				this.needHeroXpSum[i] = this.needHeroXp[i] + this.needHeroXpSum[i - 1];
-			}
+		// NeedHeroXP lists the total XP a hero needs for each level, starting at level 2 (200, 500, 900, ...);
+		// the per-level step is derived from it.
+		this.needHeroXpSum = parseTable(miscData.getField("NeedHeroXP"), this.needHeroXPFormulaA,
+				this.needHeroXPFormulaB, this.needHeroXPFormulaC, this.maxHeroLevel, 2);
+		this.needHeroXp = new int[this.needHeroXpSum.length];
+		for (int i = 0; i < this.needHeroXp.length; i++) {
+			this.needHeroXp[i] = (i == 0) ? this.needHeroXpSum[0] : (this.needHeroXpSum[i] - this.needHeroXpSum[i - 1]);
 		}
 		this.grantHeroXp = parseTable(miscData.getField("GrantHeroXP"), this.grantHeroXPFormulaA,
-				this.grantHeroXPFormulaB, this.grantHeroXPFormulaC, this.maxHeroLevel);
+				this.grantHeroXPFormulaB, this.grantHeroXPFormulaC, this.maxHeroLevel, 1);
 		this.grantNormalXp = parseTable(miscData.getField("GrantNormalXP"), this.grantNormalXPFormulaA,
-				this.grantNormalXPFormulaB, this.grantNormalXPFormulaC, this.maxUnitLevel);
+				this.grantNormalXPFormulaB, this.grantNormalXPFormulaC, this.maxUnitLevel, 1);
 		this.heroFactorXp = parseIntArray(miscData.getField("HeroFactorXP"));
 		this.summonedKillFactor = miscData.getFieldFloatValue("SummonedKillFactor");
 		this.strAttackBonus = miscData.getFieldFloatValue("StrAttackBonus");
@@ -537,6 +534,20 @@ public class CGameplayConstants {
 		return this.agiAttackSpeedBonus;
 	}
 
+	/**
+	 * True for a game played with The Frozen Throne's rules, false for a Reign of Chaos map: they share the data
+	 * tables but differ in a few engine rules (who shares kill experience, for one).
+	 */
+	private boolean expansionRules = true;
+
+	public boolean isExpansionRules() {
+		return this.expansionRules;
+	}
+
+	public void setExpansionRules(final boolean expansionRules) {
+		this.expansionRules = expansionRules;
+	}
+
 	public float getHeroFactorXp(final int level) {
 		return getTableValue(this.heroFactorXp, level) / 100f;
 	}
@@ -661,19 +672,22 @@ public class CGameplayConstants {
 	}
 
 	/*
-	 * This incorporates the function "f(x)" documented both on
-	 * http://classic.battle.net/war3/basics/heroes.shtml and also on MiscGame.txt.
+	 * This incorporates the function "f(x) = A*f(x-1) + B*x + C" documented both on
+	 * http://classic.battle.net/war3/basics/heroes.shtml and also on MiscGame.txt, where x is the level an
+	 * entry stands for: the first entry is level firstLevel (1 for the XP granted by a unit/hero of a level,
+	 * 2 for the XP a hero needs to reach a level). With the stock constants this gives the retail tables:
+	 * normal units 25, 40, 60, 85, 115; hero XP needed 200, 500, 900, 1400, 2000.
 	 */
-	private static int[] parseTable(final String txt, final int formulaA, final int formulaB, final int formulaC,
-			final int tableSize) {
+	static int[] parseTable(final String txt, final int formulaA, final int formulaB, final int formulaC,
+			final int tableSize, final int firstLevel) {
 		final String[] splitTxt = txt.split(",");
 		final int[] result = new int[tableSize];
 		for (int i = 0; i < tableSize; i++) {
 			if (i < splitTxt.length) {
-				result[i] = Integer.parseInt(splitTxt[i]);
+				result[i] = Integer.parseInt(splitTxt[i].trim());
 			}
 			else {
-				result[i] = (formulaA * result[i - 1]) + (formulaB * i) + formulaC;
+				result[i] = (formulaA * result[i - 1]) + (formulaB * (i + firstLevel)) + formulaC;
 			}
 		}
 		return result;

@@ -25,6 +25,9 @@ globals
     integer nxj_towerHitsA = 0
     integer nxj_towerHitsB = 0
     integer nxj_otherHits = 0
+    item nxj_rune = null
+    unit nxj_gnoll = null
+    trigger nxj_runeTrig = null
 endglobals
 
 function nxj_b2s takes boolean b returns string
@@ -259,11 +262,19 @@ function nxj_wands takes nothing returns nothing
     call SetUnitPosition(nxj_grunt, GetUnitX(nxj_a) + 100, GetUnitY(nxj_a))
     set s = nxj_give(nxj_a, 'spro')
     call IssueImmediateOrderById(nxj_a, 852008 + s)
-    call NxLog("NXTEST rune of rebirth 2 s later: player 0 footmen " + I2S(nxj_count(Player(0), 'hfoo')) + " (expect 1)")
+    if nxj_rune != null then
+        call UnitAddItem(nxj_a, nxj_rune)
+    endif
+    call NxLog("NXTEST rune of rebirth picked up: player 0 gnolls " + I2S(nxj_count(Player(0), 'ngno')) + " (expect 1)")
     call NxLog("NXTEST protection: hero Bdef " + I2S(GetUnitAbilityLevel(nxj_a, 'Bdef')) + " grunt Bdef " + I2S(GetUnitAbilityLevel(nxj_grunt, 'Bdef')) + " (grunt " + I2S(nxj_dist(nxj_a, nxj_grunt)) + " away, area 600)")
     set s = nxj_give(nxj_c, 'wneg')
     call NxLog("NXTEST order negation: " + nxj_b2s(IssuePointOrderById(nxj_c, 852008 + s, GetUnitX(nxj_a), GetUnitY(nxj_a))))
     call TimerStart(CreateTimer(), 2.0, false, function nxj_wands2)
+endfunction
+
+// a creep's drop: the rune is made inside its death trigger, so it knows the creep that dropped it
+function nxj_runeDrop takes nothing returns nothing
+    set nxj_rune = CreateItem('rreb', GetUnitX(GetDyingUnit()), GetUnitY(GetDyingUnit()))
 endfunction
 
 function nxj_instant takes nothing returns nothing
@@ -290,11 +301,14 @@ function nxj_instant takes nothing returns nothing
     set s = nxj_give(nxj_a, 'vamp')
     call IssueImmediateOrderById(nxj_a, 852008 + s)
     call NxLog("NXTEST vampiric potion: BIpv " + I2S(GetUnitAbilityLevel(nxj_a, 'BIpv')))
-    // Rune of Rebirth where a creep died
-    set before = nxj_count(Player(0), 'hfoo')
-    set it = CreateItem('rreb', GetUnitX(nxj_a), GetUnitY(nxj_a))
-    call UnitAddItem(nxj_a, it)
-    call NxLog("NXTEST rune of rebirth: player 0 footmen " + I2S(before) + " -> " + I2S(nxj_count(Player(0), 'hfoo')) + " (expect +1)")
+    // Rune of Rebirth: a gnoll drops it as it dies; the hero picks it up and gets a gnoll of its own
+    set before = nxj_count(Player(0), 'ngno')
+    set nxj_gnoll = CreateUnit(Player(PLAYER_NEUTRAL_AGGRESSIVE), 'ngno', GetUnitX(nxj_a) + 250, GetUnitY(nxj_a), 0)
+    set nxj_runeTrig = CreateTrigger()
+    call TriggerRegisterUnitEvent(nxj_runeTrig, nxj_gnoll, EVENT_UNIT_DEATH)
+    call TriggerAddAction(nxj_runeTrig, function nxj_runeDrop)
+    call KillUnit(nxj_gnoll)
+    call NxLog("NXTEST rune of rebirth: dropped " + nxj_b2s(nxj_rune != null) + ", player 0 gnolls " + I2S(before))
     // Mechanical Critter: no unit in its base data
     set before = nxj_count(Player(0), 0)
     set s = nxj_give(nxj_a, 'mcri')

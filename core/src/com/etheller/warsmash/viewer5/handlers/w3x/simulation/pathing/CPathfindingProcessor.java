@@ -395,10 +395,13 @@ public class CPathfindingProcessor {
 	}
 
 	/**
-	 * warsmash-nx: search iterations per simulation tick (was a fixed 1500). The console sets less, so
-	 * a burst of path requests is spread over more ticks instead of stalling frames.
+	 * warsmash-nx: search iterations per simulation tick (was a fixed 1500). The console sets less (750, in
+	 * SwitchLauncher), so a burst of path requests is spread over more ticks instead of stalling frames. On PC it is
+	 * high enough for a full search (MAX_ITERATIONS plus the coarse retry) to finish in one tick: retail units start
+	 * moving in the tick they are ordered, and with 1500 a footman queued behind a long search stood still for 0.75 s
+	 * (parity suite campaign_natives, slow_footman_dist_05s).
 	 */
-	public static int WORK_BUDGET_PER_TICK = 1500;
+	public static int WORK_BUDGET_PER_TICK = 50000;
 	/** NXSTAT temporary PC statistics (env NX_PATHSTAT). */
 	static final boolean NXSTAT = System.getenv("NX_PATHSTAT") != null;
 	static int nxstatTicks, nxstatJobs, nxstatIters, nxstatBudgetTicks, nxstatPartial, nxstatQueueMax;

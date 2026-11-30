@@ -43,7 +43,7 @@ public class CPlayer extends CBasePlayer {
 	private int foodCap;
 	private int foodUsed;
 	private final int[] missionScores = new int[CPlayerScore.VALUES.length];
-	private int foodCapCeiling = 101; // TODO should not have a default, I put 101 to make it stand out
+	private int foodCapCeiling = 100; // War3MapViewer sets 90 or 100 by the map's rules
 	private final Map<War3ID, Integer> rawcodeToTechtreeUnlocked = new HashMap<>();
 	private final Map<War3ID, Integer> rawcodeToTechtreeInProgress = new HashMap<>();
 	private final Map<War3ID, Integer> rawcodeToTechtreeMaxAllowed = new HashMap<>();
@@ -391,6 +391,46 @@ public class CPlayer extends CBasePlayer {
 		return this.heroes;
 	}
 
+	/**
+	 * Every hero the player has had, in the order they came, removed or not. Warcraft III 1.31 refuses
+	 * ReviveHero for a hero past the 18th of the list under Reign of Chaos rules and past the 20th under Frozen
+	 * Throne rules, whenever it is asked (parity suites hero_roster, hero_roster_tft, hero_progression).
+	 */
+	private final List<CUnit> heroRoster = new ArrayList<>();
+
+	public static final int REIGN_OF_CHAOS_REVIVABLE_HEROES = 18;
+	public static final int FROZEN_THRONE_REVIVABLE_HEROES = 20;
+
+	/**
+	 * GetPlayerTechCount: a hero counts while it is alive, and still once RemoveUnit took it out alive; a dead
+	 * hero does not (parity suite hero_roster). The tech tree itself keeps dead heroes, which still hold their
+	 * hero limit.
+	 */
+	public int getTechCountForScript(final War3ID rawcode) {
+		int count = getTechtreeUnlocked(rawcode);
+		for (final CUnit hero : this.heroRoster) {
+			if (hero.isDead() && !hero.isHeroRemovalAccounted() && rawcode.equals(hero.getTypeId())
+					&& (hero.getPlayerIndex() == getId())) {
+				count--;
+			}
+		}
+		return Math.max(0, count);
+	}
+
+	public void addToHeroRoster(final CUnit hero) {
+		if (!this.heroRoster.contains(hero)) {
+			this.heroRoster.add(hero);
+		}
+	}
+
+	public void removeFromHeroRoster(final CUnit hero) {
+		this.heroRoster.remove(hero);
+	}
+
+	public int getHeroRosterIndex(final CUnit hero) {
+		return this.heroRoster.indexOf(hero);
+	}
+
 	public int getHeroCount(final CSimulation game, final boolean includeInProgress) {
 		if (!includeInProgress) {
 			return this.heroes.size();
@@ -447,6 +487,17 @@ public class CPlayer extends CBasePlayer {
 		}
 	}
 
+	public void fireUnitChangeOwnerEvents(final CUnit changingUnit, final CPlayerJass previousOwner) {
+		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_CHANGE_OWNER);
+		if (eventList != null) {
+			for (final CPlayerEvent event : eventList) {
+				event.fire(changingUnit, CommonTriggerExecutionScope.unitChangeOwnerScope(
+						JassGameEventsWar3.EVENT_PLAYER_UNIT_CHANGE_OWNER, event.getTrigger(), changingUnit,
+						previousOwner, this));
+			}
+		}
+	}
+
 	public void fireUnitDeathEvents(final CUnit dyingUnit, final CUnit killingUnit) {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_DEATH);
 		if (eventList != null) {
@@ -464,6 +515,28 @@ public class CPlayer extends CBasePlayer {
 			for (final CPlayerEvent event : new ArrayList<>(eventList)) {
 				event.fire(summoningUnit, CommonTriggerExecutionScope.unitSummonScope(eventId, event.getTrigger(),
 						summoningUnit, summonedUnit, this));
+			}
+		}
+	}
+
+	/** The issued-order triggers registered on this player right now. */
+	public List<CPlayerEvent> snapshotOrderEvents() {
+		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_ISSUED_ORDER);
+		return eventList == null ? new ArrayList<CPlayerEvent>() : new ArrayList<>(eventList);
+	}
+
+	/** Raises an issued-order event for the triggers of {@code snapshot} that are still registered. */
+	public void fireOrderEvents(final CUnit unit, final COrderNoTarget orderNoTarget,
+			final List<CPlayerEvent> snapshot) {
+		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_ISSUED_ORDER);
+		if (eventList == null) {
+			return;
+		}
+		for (final CPlayerEvent event : snapshot) {
+			if (eventList.contains(event)) {
+				event.fire(unit,
+						CommonTriggerExecutionScope.unitOrderScope(JassGameEventsWar3.EVENT_PLAYER_UNIT_ISSUED_ORDER,
+								event.getTrigger(), unit, orderNoTarget.getOrderId()));
 			}
 		}
 	}
@@ -589,7 +662,7 @@ public class CPlayer extends CBasePlayer {
 	private List<CPlayerEvent> getOrCreateEventList(final JassGameEventsWar3 eventType) {
 		List<CPlayerEvent> playerEvents = this.eventTypeToEvents.get(eventType);
 		if (playerEvents == null) {
-			playerEvents = new ArrayList<>();
+			playerEvents = new com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.EventRegistrationList<>();
 			this.eventTypeToEvents.put(eventType, playerEvents);
 		}
 		return playerEvents;
@@ -833,11 +906,16 @@ public class CPlayer extends CBasePlayer {
 
 	public void fireSpellEventsNoTarget(JassGameEventsWar3 eventId, final CAbility spellAbility,
 			final CUnit spellAbilityUnit) {
+		fireSpellEventsNoTarget(eventId, spellAbility, spellAbilityUnit, true);
+	}
+
+	public void fireSpellEventsNoTarget(JassGameEventsWar3 eventId, final CAbility spellAbility,
+			final CUnit spellAbilityUnit, final boolean casterIsTarget) {
 		final List<CPlayerEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
 			for (final CPlayerEvent event : eventList) {
 				event.fire(spellAbilityUnit, CommonTriggerExecutionScope.unitSpellNoTargetScope(eventId,
-						event.getTrigger(), spellAbility, spellAbilityUnit, spellAbility.getAlias()));
+						event.getTrigger(), spellAbility, spellAbilityUnit, spellAbility.getAlias(), casterIsTarget));
 			}
 		}
 	}

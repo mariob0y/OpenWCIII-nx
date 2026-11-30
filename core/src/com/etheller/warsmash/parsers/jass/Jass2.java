@@ -442,7 +442,7 @@ public class Jass2 {
 			final String jassFilePath) {
 		final String jassFile = jassFilePath;
 		try {
-			try (InputStreamReader reader = new InputStreamReader(dataSource.getResourceAsStream(jassFile))) {
+			try (InputStreamReader reader = new InputStreamReader(dataSource.getResourceAsStream(jassFile), java.nio.charset.StandardCharsets.UTF_8)) {
 				final SmashJassParser smashJassParser = new SmashJassParser(reader);
 				smashJassParser.scanAndParse(jassFile, jassProgramVisitor);
 			}
@@ -512,7 +512,7 @@ public class Jass2 {
 				war3MapViewer, rootFrameListener);
 		for (final String jassFile : files) {
 			try {
-				try (InputStreamReader reader = new InputStreamReader(dataSource.getResourceAsStream(jassFile))) {
+				try (InputStreamReader reader = new InputStreamReader(dataSource.getResourceAsStream(jassFile), java.nio.charset.StandardCharsets.UTF_8)) {
 					final SmashJassParser smashJassParser = new SmashJassParser(reader);
 					smashJassParser.scanAndParse(jassFile, jassProgramVisitor);
 				}
@@ -831,6 +831,8 @@ public class Jass2 {
 		private final java.util.EnumMap<CGameState, Integer> integerGameStates = new java.util.EnumMap<>(CGameState.class);
 		private final Map<Integer, JassAIEnvironment> aiEnvironmentsByPlayer = new HashMap<>();
 		private final Map<String, CGameCache> openGameCaches = new HashMap<>();
+		/** Cache names FlushGameCache destroyed: InitGameCache starts them empty instead of reading the disk. */
+		private final java.util.Set<String> flushedGameCaches = new java.util.HashSet<>();
 		private final StackedSoundManager stackedSoundManager = new StackedSoundManager();
 		private final AttachedSoundManager attachedSounds = new AttachedSoundManager();
 		private final Set<CMIDISound> activeMidiSounds = new HashSet<>();
@@ -886,6 +888,10 @@ public class Jass2 {
 			final String safeName = name != null ? name : "";
 			final String key = safeName.toLowerCase(java.util.Locale.ROOT);
 			CGameCache cache = this.openGameCaches.get(key);
+			if ((cache == null) && this.flushedGameCaches.contains(key)) {
+				cache = new CGameCache(safeName);
+				this.openGameCaches.put(key, cache);
+			}
 			if (cache == null) {
 				final File cacheFile = gamecacheFileFor(this.gamecacheDir, safeName);
 				try {
@@ -1322,7 +1328,7 @@ public class Jass2 {
 						if ((group == null) || (player == null)) {
 							return null;
 						}
-						for (final CUnit unit : CommonEnvironment.this.simulation.getUnitsIncludingPending()) {
+						for (final CUnit unit : CommonEnvironment.this.simulation.getUnitsForPlayerEnumeration()) {
 							if (unit.getPlayerIndex() == player.getId()) {
 								if ((filter == null) || filter.evaluate(globalScope,
 										CommonTriggerExecutionScope.filterScope(triggerScope, unit))) {
@@ -1413,6 +1419,17 @@ public class Jass2 {
 			// TODO if BuildOrderById is actually different from PointOrderById then this
 			// needs to be fixed:
 			jassProgramVisitor.getJassNativeManager().createNative("IssueBuildOrderById", issuePointOrderById);
+			// IssueBuildOrder: the unit type to build is given as its four-character id ("hhou"), which is the order id
+			jassProgramVisitor.getJassNativeManager().createNative("IssueBuildOrder",
+					(arguments, globalScope, triggerScope) -> {
+						final String unitToBuild = arguments.get(1).visit(StringJassValueVisitor.getInstance());
+						if ((unitToBuild == null) || (unitToBuild.length() != 4)) {
+							return BooleanJassValue.FALSE;
+						}
+						final List<JassValue> byId = new ArrayList<>(arguments);
+						byId.set(1, IntegerJassValue.of(War3ID.fromString(unitToBuild).getValue()));
+						return issuePointOrderById.call(byId, globalScope, triggerScope);
+					});
 			// IssuePointOrder: string-name version of IssuePointOrderById
 			jassProgramVisitor.getJassNativeManager().createNative("IssuePointOrder",
 					(arguments, globalScope, triggerScope) -> {
@@ -1550,10 +1567,13 @@ public class Jass2 {
 						}
 						defaultPlayerUnitOrderExecutor.issueImmediateOrder(whichUnit.getHandleId(), abilityHandleId,
 								orderId, false);
-						if (abilityHandleId == 0) {
+						// "stop" belongs to no ability but is always carried out (Warcraft III returns true,
+						// parity suite spell_events)
+						final boolean stopOrder = orderId == com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds.stop;
+						if ((abilityHandleId == 0) && !stopOrder) {
 							nxExplainRefusal(whichUnit, orderId, null, null, true);
 						}
-						return BooleanJassValue.of(abilityHandleId != 0);
+						return BooleanJassValue.of((abilityHandleId != 0) || stopOrder);
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("IssueImmediateOrderById",
 					(arguments, globalScope, triggerScope) -> {
@@ -1872,8 +1892,9 @@ public class Jass2 {
 							final CodeJassValue callback = arguments.get(1).visit(CodeJassValueVisitor.getInstance());
 							try {
 								// a copy: WC3 callbacks may remove units from the group being enumerated
+								// a unit RemoveUnit took out this tick is still enumerated (parity suite unit_removal)
 								for (final CUnit unit : new ArrayList<>(group)) {
-									if (this.simulation.containsUnit(unit)) {
+									if (this.simulation.isUnitHandleLive(unit)) {
 										globalScope.runThreadUntilCompletion(globalScope.createThread(callback,
 												CommonTriggerExecutionScope.enumScope(triggerScope, unit)));
 									}
@@ -1889,7 +1910,7 @@ public class Jass2 {
 					(arguments, globalScope, triggerScope) -> {
 						final List<CUnit> group = arguments.get(0)
 								.visit(ObjectJassValueVisitor.<List<CUnit>>getInstance());
-						if (group.isEmpty() || !this.simulation.containsUnit(group.get(0))) {
+						if (group.isEmpty() || !this.simulation.isUnitHandleLive(group.get(0))) {
 							return unitType.getNullValue();
 						}
 						return new HandleJassValue(unitType, group.get(0));
@@ -2735,6 +2756,10 @@ public class Jass2 {
 								ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
 						final CodeJassValue actionFunc = nullable(arguments, 2, CodeJassValueVisitor.getInstance());
 						CommonEnvironment.this.simulation.getWorldCollision().enumDestructablesInRect(rect, (unit) -> {
+							// Warcraft III enumerates the destructables whose position is in the rect
+							if (!rect.contains(unit.getX(), unit.getY())) {
+								return false;
+							}
 							if ((filter == null) || filter.evaluate(globalScope,
 									CommonTriggerExecutionScope.filterScope(triggerScope, unit))) {
 								globalScope.runThreadUntilCompletion(globalScope.createThread(actionFunc,
@@ -2878,7 +2903,8 @@ public class Jass2 {
 						final float value = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 						switch (gameState) {
 						case TIME_OF_DAY:
-							CommonEnvironment.this.simulation.setGameTimeOfDay(value);
+							CommonEnvironment.this.simulation.setGameTimeOfDay(value,
+									!CommonEnvironment.this.isInitializationComplete());
 							return null;
 						default:
 							System.err.println("SetFloatGameState: unhandled state: " + gameState);
@@ -3569,18 +3595,26 @@ public class Jass2 {
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("UnitAddItemToSlotById",
 					(arguments, globalScope, triggerScope) -> {
-						final CUnit unit = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+						// returns boolean (common.j). Retail creates the item at the unit either way; when the slot is
+						// out of range or taken, or the unit has no inventory, it returns false and the item stays on
+						// the ground (parity suite campaign_natives).
+						final CUnit unit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+						if (unit == null) {
+							return BooleanJassValue.FALSE;
+						}
 						final int rawcode = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 						final int slot = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
 
 						final CItem newItem = CommonEnvironment.this.simulation.createItem(new War3ID(rawcode),
 								unit.getX(), unit.getY());
 						final CAbilityInventory inventoryData = unit.getInventoryData();
-						if (inventoryData != null) {
-							inventoryData.giveItem(CommonEnvironment.this.simulation, unit, newItem, slot, false);
+						if ((newItem == null) || (inventoryData == null) || (slot < 0)
+								|| (slot >= inventoryData.getItemCapacity())
+								|| (inventoryData.getItemInSlot(slot) != null)) {
+							return BooleanJassValue.FALSE;
 						}
-
-						return new HandleJassValue(itemType, newItem);
+						inventoryData.giveItem(CommonEnvironment.this.simulation, unit, newItem, slot, false);
+						return BooleanJassValue.of(inventoryData.getItemInSlot(slot) == newItem);
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("ChooseRandomItem",
 					(arguments, globalScope, triggerScope) -> {
@@ -3690,7 +3724,7 @@ public class Jass2 {
 				final War3ID rawcodeId = new War3ID(rawcode);
 				final CUnit newUnit = CommonEnvironment.this.simulation.createUnitSimple(rawcodeId, player.getId(),
 						(float) x, (float) y, (float) facing);
-				player.addTechtreeUnlocked(this.simulation, rawcodeId);
+				// createUnitSimple counted it in the tech tree already (GetPlayerTechCount was doubled)
 				return new HandleJassValue(unitType, newUnit);
 			};
 			jassProgramVisitor.getJassNativeManager().createNative("CreateUnit", createUnitFxn);
@@ -3707,7 +3741,7 @@ public class Jass2 {
 						final CUnit newUnit = CommonEnvironment.this.simulation.createUnitSimple(
 								unitTypeByJassLegacyName.getTypeId(), player.getId(), (float) x, (float) y,
 								(float) facing);
-						player.addTechtreeUnlocked(this.simulation, unitTypeByJassLegacyName.getTypeId());
+						// createUnitSimple counted it in the tech tree already (GetPlayerTechCount was doubled)
 						return new HandleJassValue(unitType, newUnit);
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("CreateUnitAtLoc",
@@ -3722,7 +3756,7 @@ public class Jass2 {
 						final float y = whichLocation == null ? 0 : whichLocation.y;
 						final CUnit newUnit = CommonEnvironment.this.simulation.createUnitSimple(rawcodeId,
 								player.getId(), x, y, facing);
-						player.addTechtreeUnlocked(this.simulation, rawcodeId);
+						// createUnitSimple counted it in the tech tree already (GetPlayerTechCount was doubled)
 						return new HandleJassValue(unitType, newUnit);
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("CreateUnitAtLocByName",
@@ -3738,7 +3772,7 @@ public class Jass2 {
 						final float y = whichLocation == null ? 0 : whichLocation.y;
 						final CUnit newUnit = CommonEnvironment.this.simulation
 								.createUnitSimple(unitTypeByJassLegacyName.getTypeId(), player.getId(), x, y, facing);
-						player.addTechtreeUnlocked(this.simulation, unitTypeByJassLegacyName.getTypeId());
+						// createUnitSimple counted it in the tech tree already (GetPlayerTechCount was doubled)
 						return new HandleJassValue(unitType, newUnit);
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("CreateCorpse",
@@ -3751,7 +3785,7 @@ public class Jass2 {
 						final War3ID rawcodeId = new War3ID(rawcode);
 						final CUnit newUnit = CommonEnvironment.this.simulation.createUnitSimple(rawcodeId,
 								player.getId(), (float) x, (float) y, (float) facing);
-						newUnit.kill(this.simulation);
+						newUnit.killAsCreatedCorpse(this.simulation);
 						return new HandleJassValue(unitType, newUnit);
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("BlzCreateUnitWithSkin",
@@ -3841,7 +3875,7 @@ public class Jass2 {
 						final double positionX = arguments.get(1).visit(RealJassValueVisitor.getInstance());
 						final double positionY = arguments.get(2).visit(RealJassValueVisitor.getInstance());
 						if (whichUnit != null && this.simulation.getUnit(whichUnit.getHandleId()) == whichUnit) {
-							whichUnit.setPointAndCheckUnstuck((float) positionX, (float) positionY,
+							whichUnit.setPositionFromScript((float) positionX, (float) positionY,
 									CommonEnvironment.this.simulation);
 						}
 						return null;
@@ -3852,7 +3886,7 @@ public class Jass2 {
 						final AbilityPointTarget positionLoc = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
 						if (whichUnit != null && positionLoc != null
 								&& this.simulation.getUnit(whichUnit.getHandleId()) == whichUnit) {
-							whichUnit.setPointAndCheckUnstuck(positionLoc.x, positionLoc.y,
+							whichUnit.setPositionFromScript(positionLoc.x, positionLoc.y,
 									CommonEnvironment.this.simulation);
 						}
 						return null;
@@ -3882,7 +3916,11 @@ public class Jass2 {
 						final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 						if (whichUnit != null) {
 							final double newSpeed = arguments.get(1).visit(RealJassValueVisitor.getInstance());
-							whichUnit.setSpeed((int) newSpeed);
+							// retail clamps to MinUnitSpeed (SetUnitMoveSpeed(u, 0) reads back 10); the maximum is
+							// applied when the speed is read (getMovementSpeed)
+							final float minSpeed = CommonEnvironment.this.simulation.getGameplayConstants()
+									.getMinUnitSpeed();
+							whichUnit.setSpeed((int) Math.max(newSpeed, minSpeed));
 						}
 						return null;
 					});
@@ -3985,8 +4023,25 @@ public class Jass2 {
 						final CUnit whichUnit = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
 						final CPlayer whichPlayer = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
 						final boolean changeColor = arguments.get(2).visit(BooleanJassValueVisitor.getInstance());
-
-						whichUnit.setPlayerIndex(CommonEnvironment.this.simulation, whichPlayer.getId(), changeColor);
+						if ((whichUnit == null) || (whichPlayer == null)) {
+							return null;
+						}
+						final CSimulation game = CommonEnvironment.this.simulation;
+						final CPlayer previousOwner = game.getPlayer(whichUnit.getPlayerIndex());
+						if (previousOwner == whichPlayer) {
+							whichUnit.setPlayerIndex(game, whichPlayer.getId(), changeColor);
+							return null;
+						}
+						// Warcraft III stops the unit, hands it over, raises EVENT_PLAYER_UNIT_CHANGE_OWNER for the
+						// new owner and lets a computer owner take charge of it (parity suite triggers_and_events)
+						whichUnit.fireOrderEvents(game,
+								new com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderNoTarget(0,
+										com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds.stop,
+										false));
+						whichUnit.order(game, null, false);
+						whichUnit.setPlayerIndex(game, whichPlayer.getId(), changeColor);
+						whichPlayer.fireUnitChangeOwnerEvents(whichUnit, previousOwner);
+						whichUnit.fireComputerGuardOrderEvents(game);
 						return null;
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("UnitShareVision",
@@ -4774,7 +4829,7 @@ public class Jass2 {
 						final int techIdRawcode = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 						final boolean specificOnly = arguments.get(2).visit(BooleanJassValueVisitor.getInstance());
 						if (player != null) {
-							return IntegerJassValue.of(player.getTechtreeUnlocked(new War3ID(techIdRawcode)));
+							return IntegerJassValue.of(player.getTechCountForScript(new War3ID(techIdRawcode)));
 						}
 						return IntegerJassValue.ZERO;
 					});
@@ -4816,7 +4871,13 @@ public class Jass2 {
 					(arguments, globalScope, triggerScope) -> {
 						final CPlayer player = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
 						final int techIdRawcode = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
-						return IntegerJassValue.of(player.getTechtreeMaxAllowed(new War3ID(techIdRawcode)));
+						final int maxAllowed = player.getTechtreeMaxAllowed(new War3ID(techIdRawcode));
+						if ((maxAllowed < 0) && (CommonEnvironment.this.simulation.getUnitData()
+								.getUnitType(new War3ID(techIdRawcode)) != null)) {
+							// Warcraft III reports an unrestricted unit type as 2147483647
+							return IntegerJassValue.of(Integer.MAX_VALUE);
+						}
+						return IntegerJassValue.of(maxAllowed);
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("SetPlayerAbilityAvailable",
 					(arguments, globalScope, triggerScope) -> {
@@ -5026,7 +5087,10 @@ public class Jass2 {
 			jassProgramVisitor.getJassNativeManager().createNative("FogModifierStart",
 					(arguments, globalScope, triggerScope) -> {
 						final CFogModifierJass modifier = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
-						if (modifier != null) modifier.setEnabled(true);
+						if (modifier != null) {
+							modifier.setEnabled(true);
+							modifier.applyNow(CommonEnvironment.this.simulation);
+						}
 						return null;
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("FogModifierStop",
@@ -5210,11 +5274,52 @@ public class Jass2 {
 						whichTrigger.execute(globalScope, new CommonTriggerExecutionScope(whichTrigger, triggerScope));
 						return null;
 					});
+			final PreloadGenBuffer preloadGenBuffer = new PreloadGenBuffer();
+			jassProgramVisitor.getJassNativeManager().createNative("PreloadGenClear",
+					(arguments, globalScope, triggerScope) -> {
+						preloadGenBuffer.clear();
+						return null;
+					});
+			jassProgramVisitor.getJassNativeManager().createNative("PreloadGenStart",
+					(arguments, globalScope, triggerScope) -> {
+						preloadGenBuffer.start();
+						return null;
+					});
+			jassProgramVisitor.getJassNativeManager().createNative("PreloadGenEnd",
+					(arguments, globalScope, triggerScope) -> {
+						final String filename = nullable(arguments, 0, StringJassValueVisitor.getInstance());
+						try {
+							final File outFile = preloadGenBuffer.end(filename);
+							if ((outFile != null) && preloadGenBuffer.containsExitMarker()) {
+								System.out.println("[ParityRunner] PreloadGenEnd complete: " + outFile.getAbsolutePath());
+								System.out.flush();
+								if (com.badlogic.gdx.Gdx.app != null) {
+									com.badlogic.gdx.Gdx.app.postRunnable(new Runnable() {
+										@Override
+										public void run() {
+											com.badlogic.gdx.Gdx.app.exit();
+										}
+									});
+								}
+							}
+						}
+						catch (final Exception exc) {
+							System.err.println("PreloadGenEnd(\"" + filename + "\") failed!");
+							exc.printStackTrace();
+						}
+						return null;
+					});
+			jassProgramVisitor.getJassNativeManager().createNative("PreloadStart",
+					(arguments, globalScope, triggerScope) -> null);
 			jassProgramVisitor.getJassNativeManager().createNative("Preload", new JassFunction() {
 				@Override
 				public JassValue call(final List<JassValue> arguments, final GlobalScope globalScope,
 						final TriggerExecutionScope triggerScope) {
 					final String filename = nullable(arguments, 0, StringJassValueVisitor.getInstance());
+					if (preloadGenBuffer.isActive()) {
+						preloadGenBuffer.record(filename);
+						return null;
+					}
 					if (filename != null) {
 						try {
 							final String path = filename.trim();
@@ -5454,7 +5559,7 @@ public class Jass2 {
 					(arguments, globalScope, triggerScope) -> {
 						final CUnit unit = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
 						if (unit == null) {
-							return BooleanJassValue.TRUE; // TODO this is a workaround, probably
+							return BooleanJassValue.FALSE; // as in Warcraft III 1.31 (parity suite unit_removal)
 						}
 						return BooleanJassValue.of(unit.isHidden());
 					});
@@ -5727,6 +5832,10 @@ public class Jass2 {
 						}
 						return null;
 					});
+			// UnitAddSleepPerm only allows a unit to sleep (creep night sleep); it does not put it to sleep: in retail
+			// UnitIsSleeping stays false after it (parity suite campaign_natives). Night sleep is not simulated yet.
+			jassProgramVisitor.getJassNativeManager().createNative("UnitAddSleepPerm",
+					(arguments, globalScope, triggerScope) -> null);
 			jassProgramVisitor.getJassNativeManager().createNative("UnitIsSleeping",
 					(arguments, globalScope, triggerScope) -> {
 						final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
@@ -5965,17 +6074,13 @@ public class Jass2 {
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("GetChangingUnit",
 					(arguments, globalScope, triggerScope) -> {
-						// TODO this is supposed to have some magic nonsense going on where apparently
-						// EVENT_WIDGET_DEATH
-						// assigns to the return value of this and fires itself upon changing owner!!??
-						return unitType.getNullValue();
+						return new HandleJassValue(unitType,
+								((CommonTriggerExecutionScope) triggerScope).getChangingUnit());
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("GetChangingUnitPrevOwner",
 					(arguments, globalScope, triggerScope) -> {
-						// TODO this is supposed to have some magic nonsense going on where apparently
-						// EVENT_WIDGET_DEATH
-						// assigns to the return value of this and fires itself upon changing owner!!??
-						return playerType.getNullValue();
+						return new HandleJassValue(playerType,
+								((CommonTriggerExecutionScope) triggerScope).getChangingUnitPrevOwner());
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("GetWidgetX",
 					(arguments, globalScope, triggerScope) -> {
@@ -6157,7 +6262,7 @@ public class Jass2 {
 								currentThread.setSleeping(true);
 								final CTimerSleepAction timer = new CTimerSleepAction(currentThread);
 								timer.setRepeats(false);
-								timer.setTimeoutTime(seconds.floatValue());
+								timer.setTimeoutTime(this.simulation.getScriptWaitTimeout(seconds.floatValue()));
 								timer.start(this.simulation);
 							}
 							else if (!JassSettings.CONTINUE_EXECUTING_ON_ERROR) {
@@ -6398,11 +6503,16 @@ public class Jass2 {
 					(arguments, globalScope, triggerScope) -> {
 						final CUnit whichUnit = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
 						final CItem whichItem = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
+						if ((whichUnit == null) || (whichItem == null)) {
+							return BooleanJassValue.FALSE;
+						}
 						final CAbilityInventory inventoryData = whichUnit.getInventoryData();
 						if (inventoryData != null) {
-							inventoryData.giveItem(CommonEnvironment.this.simulation, whichUnit, whichItem, false);
+							// true once the unit holds the item (or used it up on pickup), as in Warcraft III
+							return BooleanJassValue.of(inventoryData.giveItem(CommonEnvironment.this.simulation,
+									whichUnit, whichItem, false) >= 0);
 						}
-						return null;
+						return BooleanJassValue.FALSE;
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("UnitRemoveItem",
 					(arguments, globalScope, triggerScope) -> {
@@ -7629,7 +7739,15 @@ public class Jass2 {
 				return null;
 			});
 			jassProgramVisitor.getJassNativeManager().createNative("EnableWorldFogBoundary", ignoredNative);
-			jassProgramVisitor.getJassNativeManager().createNative("SetAllyColorFilterState", ignoredNative);
+			// the ally color filter only changes how the minimap and units are drawn; the script reads back its value
+			final int[] allyColorFilterState = { 1 }; // retail starts at 1
+			jassProgramVisitor.getJassNativeManager().createNative("SetAllyColorFilterState",
+					(arguments, globalScope, triggerScope) -> {
+						allyColorFilterState[0] = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
+						return null;
+					});
+			jassProgramVisitor.getJassNativeManager().createNative("GetAllyColorFilterState",
+					(arguments, globalScope, triggerScope) -> IntegerJassValue.of(allyColorFilterState[0]));
 			jassProgramVisitor.getJassNativeManager().createNative("UnitAddIndicator", ignoredNative);
 			jassProgramVisitor.getJassNativeManager().createNative("AddIndicator", ignoredNative);
 			jassProgramVisitor.getJassNativeManager().createNative("SyncSelections", ignoredNative);
@@ -9051,13 +9169,16 @@ public class Jass2 {
 			jassProgramVisitor.getJassNativeManager().createNative("InitGameCache",
 					(arguments, globalScope, triggerScope) -> {
 						final String cacheName = nullable(arguments, 0, StringJassValueVisitor.getInstance());
-						final CGameCache cache = getOrCreateGameCache(cacheName);
+						// a new handle onto the cache's shared values on every call, as in Warcraft III
+						final CGameCache cache = getOrCreateGameCache(cacheName).newHandle();
 						return new HandleJassValue(gamecacheType, cache);
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("SaveGameCache",
 					(arguments, globalScope, triggerScope) -> {
 						final CGameCache cache = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
-						if (cache != null) {
+						if ((cache != null) && !cache.isDestroyed()) {
+							CommonEnvironment.this.flushedGameCaches
+									.remove(cache.getName().toLowerCase(java.util.Locale.ROOT));
 							final File cacheFile = gamecacheFileFor(CommonEnvironment.this.gamecacheDir,
 									cache.getName());
 							try {
@@ -9079,7 +9200,14 @@ public class Jass2 {
 					(arguments, globalScope, triggerScope) -> {
 						final CGameCache cache = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 						if (cache != null) {
-							cache.flushAll();
+							// Warcraft III destroys the cache: the handle stays non-null but is dead, and a
+							// later InitGameCache of the name gets a new, empty cache (parity suite jass_natives)
+							cache.destroy();
+							final String key = cache.getName().toLowerCase(java.util.Locale.ROOT);
+							if (cache.sharesDataWith(CommonEnvironment.this.openGameCaches.get(key))) {
+								CommonEnvironment.this.openGameCaches.remove(key);
+								CommonEnvironment.this.flushedGameCaches.add(key);
+							}
 						}
 						return null;
 					});
@@ -9277,8 +9405,8 @@ public class Jass2 {
 						final CUnit whichUnit = nullable(arguments, 3, ObjectJassValueVisitor.getInstance());
 						if (cache != null && missionKey != null && key != null && whichUnit != null) {
 							cache.storeUnit(missionKey, key, snapshotUnit(whichUnit));
-							return BooleanJassValue.TRUE;
 						}
+						// Warcraft III 1.31 stores the unit but always returns false (parity suite jass_natives)
 						return BooleanJassValue.FALSE;
 					});
 			jassProgramVisitor.getJassNativeManager().createNative("HaveStoredUnit",
@@ -13336,6 +13464,13 @@ public class Jass2 {
 			if (whichHero == null) {
 				return false;
 			}
+			final CPlayer owner = game.getPlayer(whichHero.getPlayerIndex());
+			final int revivable = game.getGameplayConstants().isExpansionRules()
+					? CPlayer.FROZEN_THRONE_REVIVABLE_HEROES
+					: CPlayer.REIGN_OF_CHAOS_REVIVABLE_HEROES;
+			if ((owner != null) && (owner.getHeroRosterIndex(whichHero) >= revivable)) {
+				return false; // see CPlayer.heroRoster
+			}
 			return whichHero.reviveAtPosition(game, x, y);
 		}
 	}
@@ -13783,7 +13918,12 @@ public class Jass2 {
 			final String[] originalFiles, final JassProgram jassProgramVisitor, final String mainFunction) {
 		final Integer prevPtr = jassProgramVisitor.getGlobals().getUserFunctionInstructionPtr(mainFunction);
 		try {
-			try (InputStreamReader reader = new InputStreamReader(dataSource.getResourceAsStream(filename))) {
+			final java.io.InputStream preloadStream = dataSource.getResourceAsStream(filename);
+			if (preloadStream == null) {
+				// a preload file that does not exist is ignored, as in retail
+				return;
+			}
+			try (InputStreamReader reader = new InputStreamReader(preloadStream, java.nio.charset.StandardCharsets.UTF_8)) {
 				final SmashJassParser smashJassParser = new SmashJassParser(reader);
 				smashJassParser.scanAndParse(filename, jassProgramVisitor);
 			}
@@ -14294,13 +14434,18 @@ public class Jass2 {
 				});
 
 		jassProgramVisitor.getJassNativeManager().createNative("Player", (arguments, globalScope, triggerScope) -> {
-			final int playerIndex = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
+			int playerIndex = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
+			if ((WarsmashConstants.MAX_PLAYERS == 16) && (playerIndex >= 24) && (playerIndex < 28)) {
+				// an old-format map: Player(24..27) are its neutral players 12..15 (parity suite player_slots)
+				playerIndex -= 12;
+			}
 			return new HandleJassValue(playerType, playerAPI.getPlayer(playerIndex));
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("GetPlayerId",
 				(arguments, globalScope, triggerScope) -> {
 					final CPlayerJass whichPlayer = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
-					return (whichPlayer == null) ? IntegerJassValue.of(-1) : IntegerJassValue.of(whichPlayer.getId());
+					// GetPlayerId(null) is 0 in Warcraft III 1.31 (parity suite unit_removal)
+					return (whichPlayer == null) ? IntegerJassValue.ZERO : IntegerJassValue.of(whichPlayer.getId());
 				});
 
 		jassProgramVisitor.getJassNativeManager().createNative("GetPlayerNeutralAggressive",
@@ -14668,11 +14813,11 @@ public class Jass2 {
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("I2R", (arguments, globalScope, triggerScope) -> {
 			final Integer i = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
-			return RealJassValue.of(i.doubleValue());
+			return RealJassValue.of(RealJassValue.towardZero(i));
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("R2I", (arguments, globalScope, triggerScope) -> {
 			final Double r = arguments.get(0).visit(RealJassValueVisitor.getInstance());
-			return IntegerJassValue.of(r.intValue());
+			return IntegerJassValue.of(JassStringNatives.r2i(r));
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("I2S", (arguments, globalScope, triggerScope) -> {
 			final Integer i = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
@@ -14680,56 +14825,35 @@ public class Jass2 {
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("R2S", (arguments, globalScope, triggerScope) -> {
 			final Double r = arguments.get(0).visit(RealJassValueVisitor.getInstance());
-			return new StringJassValue(r.toString());
+			return new StringJassValue(JassStringNatives.r2s(r));
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("R2SW", (arguments, globalScope, triggerScope) -> {
 			final Double r = arguments.get(0).visit(RealJassValueVisitor.getInstance());
 			final int width = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 			final int precision = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
-			return new StringJassValue(String.format("%" + precision + "." + width + "f", r));
+			return new StringJassValue(JassStringNatives.r2sw(r, width, precision));
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("S2I", (arguments, globalScope, triggerScope) -> {
 			final String s = arguments.get(0).visit(StringJassValueVisitor.getInstance());
-			try {
-				final int intValue = Integer.parseInt(s);
-				return IntegerJassValue.of(intValue);
-			}
-			catch (final Exception exc) {
-				return IntegerJassValue.of(0);
-			}
+			return IntegerJassValue.of(JassStringNatives.s2i(s));
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("S2R", (arguments, globalScope, triggerScope) -> {
 			final String s = arguments.get(0).visit(StringJassValueVisitor.getInstance());
-			try {
-				final double parsedValue = Double.parseDouble(s);
-				return RealJassValue.of(parsedValue);
-			}
-			catch (final Exception exc) {
-				return RealJassValue.of(0);
-			}
+			return RealJassValue.of(JassStringNatives.s2r(s));
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("SubString", (arguments, globalScope, triggerScope) -> {
 			final String s = arguments.get(0).visit(StringJassValueVisitor.getInstance());
-			int start = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
-			int end = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
-			if (start > s.length()) {
-				start = s.length();
+			final int start = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
+			final int end = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
+			if (s == null) {
+				return new StringJassValue(null);
 			}
-			if (start < 0) {
-				start = 0;
-			}
-			if (end > s.length()) {
-				end = s.length();
-			}
-			if (end < start) {
-				end = start;
-			}
-			return new StringJassValue(s.substring(start, end));
+			return new StringJassValue(JassStringNatives.subString(s, start, end));
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("StringLength",
 				(arguments, globalScope, triggerScope) -> {
 					final String s = arguments.get(0).visit(StringJassValueVisitor.getInstance());
-					return IntegerJassValue.of(s.length());
+					return IntegerJassValue.of(JassStringNatives.stringLength(s));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("StringCase", (arguments, globalScope, triggerScope) -> {
 			final String s = arguments.get(0).visit(StringJassValueVisitor.getInstance());
@@ -14738,7 +14862,7 @@ public class Jass2 {
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("StringHash", (arguments, globalScope, triggerScope) -> {
 			final String s = arguments.get(0).visit(StringJassValueVisitor.getInstance());
-			return IntegerJassValue.of(s.hashCode());
+			return IntegerJassValue.of(JassStringNatives.stringHash(s));
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("GetLocalizedString",
 				(arguments, globalScope, triggerScope) -> {

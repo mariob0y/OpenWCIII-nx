@@ -120,6 +120,13 @@ public class CBehaviorReturnResources extends CAbstractRangedBehavior implements
 					}
 					this.abilityHarvest.setCarriedResources(this.abilityHarvest.getCarriedResourceType(), 0);
 					if (nextTarget != null) {
+						// after a drop-off retail reports the worker's order as resumeharvesting (852017); the target
+						// is kept so code that reads it (gold or wood worker) still sees where it goes
+						this.unit.setReportedOrder(
+								new com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTargetWidget(
+										this.abilityHarvest.getHandleId(),
+										com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds.resumeharvesting,
+										nextTarget.getHandleId(), false));
 						return this.abilityHarvest.getBehaviorHarvest().reset(this.simulation, nextTarget);
 					}
 					return this.unit.pollNextOrderBehavior(this.simulation);
@@ -163,7 +170,7 @@ public class CBehaviorReturnResources extends CAbstractRangedBehavior implements
 	public CUnit findNearestDropoffPoint(final CSimulation simulation) {
 		CUnit nearestDropoffPoint = null;
 		double nearestDropoffDistance = Float.MAX_VALUE;
-		for (final CUnit unit : simulation.getUnits()) {
+		for (final CUnit unit : simulation.getUnitsIncludingPending()) {
 			if (unit.getPlayerIndex() == this.unit.getPlayerIndex()) {
 				if (unit.visit(AbilityTargetStillAliveVisitor.INSTANCE)) {
 					boolean acceptedUnit = false;
@@ -194,7 +201,7 @@ public class CBehaviorReturnResources extends CAbstractRangedBehavior implements
 	public static CUnit findNearestMine(final CUnit worker, final CSimulation simulation) {
 		CUnit nearestMine = null;
 		double nearestMineDistance = Float.MAX_VALUE;
-		for (final CUnit unit : simulation.getUnits()) {
+		for (final CUnit unit : simulation.getUnitsIncludingPending()) {
 			boolean acceptedUnit = false;
 			for (final CAbility ability : unit.getAbilities()) {
 				if (ability instanceof CAbilityGoldMine) {

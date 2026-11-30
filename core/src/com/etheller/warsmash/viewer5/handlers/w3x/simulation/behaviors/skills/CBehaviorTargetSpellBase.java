@@ -19,17 +19,20 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 	private int castStartTick = 0;
 	private boolean doneEffect = false;
 	private boolean channeling = false;
+	private final CSpellCastEvents spellEvents;
 
 	public CBehaviorTargetSpellBase(final CUnit unit, final CAbilitySpellBase ability) {
 		super(unit);
 		this.ability = ability;
 		this.stillAliveVisitor = new AbilityTargetStillAliveAndTargetableVisitor();
+		this.spellEvents = new CSpellCastEvents(unit, ability);
 	}
 
 	public CBehavior reset(CSimulation game, final CWidget target) {
 		this.castStartTick = 0;
 		this.doneEffect = false;
 		this.channeling = false;
+		this.spellEvents.reset(target);
 		return innerReset(game, target, false);
 	}
 
@@ -37,6 +40,7 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 		this.castStartTick = 0;
 		this.doneEffect = false;
 		this.channeling = false;
+		this.spellEvents.reset(target);
 		return innerReset(game, target, false);
 	}
 
@@ -53,19 +57,31 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 	protected CBehavior update(final CSimulation simulation, final boolean withinFacingWindow) {
 		this.unit.getUnitAnimationListener().playAnimation(false, this.ability.getCastingPrimaryTag(),
 				this.ability.getCastingSecondaryTags(), 1.0f, true);
+		if ((this.castStartTick == 0) && !withinFacingWindow) {
+			// the caster turns to face its target before the cast (and its spell events) begin
+			return this;
+		}
 		if (this.castStartTick == 0) {
+			if (!this.spellEvents.isStarted()) {
+				final CBehavior replaced = this.spellEvents.begin(simulation);
+				if (replaced != null) {
+					return replaced;
+				}
+			}
 			this.castStartTick = simulation.getGameTurnTick();
 		}
 		final int castDelayTicks = (int) (this.ability.getCastDelay() / WarsmashConstants.SIMULATION_STEP_TIME);
 		final int ticksSinceCast = simulation.getGameTurnTick() - this.castStartTick - castDelayTicks;
-		final int castPointTicks =
-				(int) (this.unit.getUnitType().getCastPoint() / WarsmashConstants.SIMULATION_STEP_TIME);
-		final int backswingTicks =
-				(int) (this.unit.getUnitType().getCastBackswingPoint() / WarsmashConstants.SIMULATION_STEP_TIME);
+		final int castPointTicks = CSpellCastEvents.ticks(this.unit.getUnitType().getCastPoint());
+		final int backswingTicks = CSpellCastEvents.ticks(this.unit.getUnitType().getCastBackswingPoint());
 		if ((ticksSinceCast >= castPointTicks) || (ticksSinceCast >= backswingTicks)) {
 			boolean wasEffectDone = this.doneEffect;
 			boolean wasChanneling = this.channeling;
 			if (!wasEffectDone) {
+				final CBehavior replaced = this.spellEvents.effect(simulation);
+				if (replaced != null) {
+					return replaced;
+				}
 				this.doneEffect = true;
 				if (!this.unit.chargeManaForSpell(simulation, this.ability.getManaCost(this.target))) {
 					simulation.getCommandErrorListener().showInterfaceError(this.unit.getPlayerIndex(),
@@ -78,6 +94,7 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 					CAbilityInventory.useItemCharge(simulation, this.unit, this.ability.getItem());
 				}
 				this.channeling = this.ability.doEffect(simulation, this.unit, this.target);
+				this.spellEvents.effectApplied(this.channeling);
 				if (this.channeling) {
 					simulation.unitLoopSoundEffectEvent(this.unit, this.ability.getAlias());
 				}
@@ -90,7 +107,9 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 				endChannel(simulation, false);
 			}
 		}
-		if ((ticksSinceCast >= backswingTicks) && !this.channeling) {
+		// the caster is busy for the backswing after the cast point, as in Warcraft III
+		if (this.doneEffect && (ticksSinceCast >= (castPointTicks + backswingTicks)) && !this.channeling) {
+			this.spellEvents.completed(simulation);
 			return this.unit.pollNextOrderBehavior(simulation);
 		}
 		return this;
@@ -123,6 +142,7 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 	@Override
 	public void end(final CSimulation game, final boolean interrupted) {
 		checkEndChannel(game, interrupted);
+		this.spellEvents.interrupted(game);
 	}
 
 	@Override

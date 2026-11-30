@@ -88,11 +88,20 @@ class CPathfindingProcessorTest {
         final CPathfindingProcessor second = new CPathfindingProcessor(grid, collision, nodes, corners, ids);
         final Result a = enqueue(first, grid, false);
         final Result b = enqueue(second, grid, true);
-        first.update(null);
-        assertNull(a.path, "Fixture must yield so another player can search before it resumes");
-        for (int i = 0; i < 40 && (a.path == null || b.path == null); i++) {
-            second.update(null);
+        // the yield only happens under a small per-tick budget: the console's (SwitchLauncher sets 750); the PC
+        // default finishes a full search in one tick
+        final int pcBudget = CPathfindingProcessor.WORK_BUDGET_PER_TICK;
+        CPathfindingProcessor.WORK_BUDGET_PER_TICK = 750;
+        try {
             first.update(null);
+            assertNull(a.path, "Fixture must yield so another player can search before it resumes");
+            for (int i = 0; i < 80 && (a.path == null || b.path == null); i++) {
+                second.update(null);
+                first.update(null);
+            }
+        }
+        finally {
+            CPathfindingProcessor.WORK_BUDGET_PER_TICK = pcBudget;
         }
         assertNotNull(a.path);
         assertNotNull(b.path);

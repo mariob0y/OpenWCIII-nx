@@ -62,6 +62,22 @@ public class CAbilityAcolyteHarvest extends AbstractGenericSingleIconActiveAbili
 		return OrderIds.acolyteharvest;
 	}
 
+	/**
+	 * The ability's order string is "harvest" (Units\UndeadAbilityFunc.txt, [Aaha] Order=harvest): Warcraft III
+	 * takes IssueTargetOrder(acolyte, "harvest", hauntedMine) (parity campaign undead05: the intro orders five
+	 * acolytes that way, and retail mines 10 gold a second from the start).
+	 */
+	@Override
+	public void checkCanTarget(final CSimulation game, final CUnit unit, final int orderId, final CWidget target,
+			final AbilityTargetCheckReceiver<CWidget> receiver) {
+		if (orderId == OrderIds.harvest) {
+			innerCheckCanTarget(game, unit, orderId, target, receiver);
+		}
+		else {
+			super.checkCanTarget(game, unit, orderId, target, receiver);
+		}
+	}
+
 	@Override
 	public boolean isToggleOn() {
 		return false;

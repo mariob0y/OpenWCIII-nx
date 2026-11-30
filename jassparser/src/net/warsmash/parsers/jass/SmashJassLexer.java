@@ -1081,7 +1081,7 @@ class SmashJassLexer {
             // fall through
           case 113: break;
           case 29: 
-            { yylval = Double.parseDouble(yytext());
+            { yylval = (double) com.etheller.interpreter.ast.value.RealJassValue.parseDecimal(yytext());
 	return SmashJassParser.Lexer.REAL;
             } 
             // fall through

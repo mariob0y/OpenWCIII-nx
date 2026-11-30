@@ -150,7 +150,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringE
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ResourceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponent;
 
-public class CUnit extends CWidget {
+public class CUnit extends CWidget implements com.etheller.interpreter.ast.value.RemovableJassHandle {
 	private static final int CHEESY_UNIQUE_NUMBER = 1337;
 
 	private static RegionCheckerImpl regionCheckerImpl = new RegionCheckerImpl();
@@ -2884,6 +2884,8 @@ public class CUnit extends CWidget {
 				else {
 					oldPlayer.getHeroes().remove(this);
 					newPlayer.getHeroes().add(this);
+					oldPlayer.removeFromHeroRoster(this);
+					newPlayer.addToHeroRoster(this);
 				}
 			}
 			this.playerIndex = playerIndex;
@@ -2958,6 +2960,20 @@ public class CUnit extends CWidget {
 	public void setPointAndCheckUnstuck(final float newX, final float newY, final CSimulation game) {
 		final Vector2 point = findUnstuckPoint(newX, newY, game);
 		relocate(point == null ? newX : point.x, point == null ? newY : point.y, game);
+	}
+
+	/**
+	 * SetUnitPosition: a unit whose pathing a script turned off (SetUnitPathing(u, false)) lands exactly on the
+	 * point; any other unit is moved to the nearest free spot (parity campaign prologue01: Thrall, pathing off, is
+	 * placed on the centre of a rect our free-spot search moved him 128 off).
+	 */
+	public void setPositionFromScript(final float newX, final float newY, final CSimulation game) {
+		if (this.movementOverride == MovementType.FOOT_NO_COLLISION) {
+			relocate(newX, newY, game);
+		}
+		else {
+			setPointAndCheckUnstuck(newX, newY, game);
+		}
 	}
 
 	public void relocate(final float x, final float y, final CSimulation game) {
@@ -3198,6 +3214,18 @@ public class CUnit extends CWidget {
 				if (pillage != null) pillage.collect(simulation, source, this, trueDamage);
 			}
 
+			// Warcraft III raises EVENT_UNIT_DAMAGED before the life goes down: a handler reads GetEventDamage
+			// and the life the unit still had (parity suite triggers_and_events)
+			final List<CWidgetEvent> damagedEvents = getEventList(JassGameEventsWar3.EVENT_UNIT_DAMAGED);
+			if (damagedEvents != null) {
+				for (final CWidgetEvent event : new ArrayList<>(damagedEvents)) {
+					event.fire(this, CommonTriggerExecutionScope.unitDamagedScope(JassGameEventsWar3.EVENT_UNIT_DAMAGED,
+							event.getTrigger(), this, source, trueDamage));
+				}
+				if (isDead()) {
+					return trueDamage; // a handler killed (or removed) the unit
+				}
+			}
 			final boolean wasAboveMax = this.life > this.maximumLife;
 			this.life -= trueDamage;
 			if ((result.computeFinalDamage() < 0) && !wasAboveMax && (this.life > this.maximumLife)) {
@@ -3227,17 +3255,6 @@ public class CUnit extends CWidget {
 			this.guardReturnTick = simulation.getGameTurnTick() + simulation.getGameplayConstants().getGuardReturnTicks();
 		}
 		simulation.unitDamageEvent(this, weaponSoundType, this.unitType.getArmorType());
-		// warsmash-nx: EVENT_UNIT_DAMAGED was never fired (no Durotar map uses it; other maps do). In Warcraft III it
-		// fires before the life changes; here the life is already reduced.
-		if (!isInvulnerable()) {
-			final List<CWidgetEvent> damagedEvents = getEventList(JassGameEventsWar3.EVENT_UNIT_DAMAGED);
-			if (damagedEvents != null) {
-				for (final CWidgetEvent event : new ArrayList<>(damagedEvents)) {
-					event.fire(this, CommonTriggerExecutionScope.unitDamagedScope(JassGameEventsWar3.EVENT_UNIT_DAMAGED,
-							event.getTrigger(), this, source, trueDamage));
-				}
-			}
-		}
 		if (!isInvulnerable() && isDead()) {
 			if (!wasDead) {
 				kill(simulation, source);
@@ -3397,6 +3414,15 @@ public class CUnit extends CWidget {
 					tempRect.set(getX() - heroExpRange, getY() - heroExpRange, heroExpRange * 2, heroExpRange * 2);
 					simulation.getWorldCollision().enumUnitsInRect(tempRect, enumFunction);
 					final List<CUnit> xpReceivingHeroes = enumFunction.getAndClear();
+					// a hero RemoveUnit took out earlier in this tick is still in the game until the tick ends
+					// and still shares the experience (parity suites hero_progression and hero_progression_tft)
+					for (final CUnit pending : simulation.getUnitsPendingRemoval()) {
+						if (pending.isHero() && !pending.isDead() && (pending.distance(killedUnit) <= heroExpRange)
+								&& sourcePlayer.hasAlliance(pending.getPlayerIndex(), CAllianceType.SHARED_XP)
+								&& !xpReceivingHeroes.contains(pending)) {
+							xpReceivingHeroes.add(pending);
+						}
+					}
 					if (xpReceivingHeroes.isEmpty()) {
 						if (gameplayConstants.isGlobalExperience()) {
 							for (int i = 0; i < WarsmashConstants.MAX_PLAYERS; i++) {
@@ -3406,25 +3432,49 @@ public class CUnit extends CWidget {
 							}
 						}
 					}
+					// Warcraft III 1.31 (differential parity suites hero_progression and hero_progression_tft):
+					// the experience is split evenly and rounded half up; Reign of Chaos leaves heroes at the
+					// maximum level out of the split, The Frozen Throne counts them but gives them nothing; the
+					// hero level factor (HeroFactorXP) only reduces the experience of neutral hostile kills
+					final int maxHeroLevel = gameplayConstants.getMaxHeroLevel();
+					final boolean expansionRules = gameplayConstants.isExpansionRules();
+					if (!expansionRules) {
+						for (int i = xpReceivingHeroes.size() - 1; i >= 0; i--) {
+							if (xpReceivingHeroes.get(i).getHeroData().getHeroLevel() >= maxHeroLevel) {
+								xpReceivingHeroes.remove(i);
+							}
+						}
+					}
+					final boolean creepKill = this.playerIndex == (WarsmashConstants.MAX_PLAYERS - 4);
+					final int sharingHeroes = xpReceivingHeroes.size();
 					for (final CUnit receivingHero : xpReceivingHeroes) {
 						final CAbilityHero heroData = receivingHero.getHeroData();
-						heroData.addXp(simulation, receivingHero,
-								(int) (availableAwardXp * (1f / xpReceivingHeroes.size())
-										* gameplayConstants.getHeroFactorXp(heroData.getHeroLevel())),
-								true);
+						if (heroData.getHeroLevel() >= maxHeroLevel) {
+							continue;
+						}
+						float share = availableAwardXp / (float) sharingHeroes;
+						if (creepKill) {
+							share *= gameplayConstants.getHeroFactorXp(heroData.getHeroLevel());
+						}
+						heroData.addXp(simulation, receivingHero, Math.round(share), true);
 					}
 				}
 			}
 		}
-		fireDeathEvents(simulation);
-		final List<CWidgetEvent> eventList = getEventList(JassGameEventsWar3.EVENT_UNIT_DEATH);
-		if (eventList != null) {
-			for (final CWidgetEvent event : eventList) {
-				event.fire(this, CommonTriggerExecutionScope.unitDeathScope(JassGameEventsWar3.EVENT_UNIT_DEATH,
-						event.getTrigger(), this, source, simulation.getPlayer(this.playerIndex)));
+		if (!this.dyingAsCreatedCorpse) {
+			fireDefendOffOrderEvents(simulation);
+			fireDeathEvents(simulation);
+			// Warcraft III runs the player-unit death triggers before the triggers on the unit itself (parity
+			// suite triggers_and_events)
+			simulation.getPlayer(this.playerIndex).fireUnitDeathEvents(this, source);
+			final List<CWidgetEvent> eventList = getEventList(JassGameEventsWar3.EVENT_UNIT_DEATH);
+			if (eventList != null) {
+				for (final CWidgetEvent event : eventList) {
+					event.fire(this, CommonTriggerExecutionScope.unitDeathScope(JassGameEventsWar3.EVENT_UNIT_DEATH,
+							event.getTrigger(), this, source, simulation.getPlayer(this.playerIndex)));
+				}
 			}
 		}
-		simulation.getPlayer(this.playerIndex).fireUnitDeathEvents(this, source);
 		if (isExplodesOnDeath()) {
 			setHidden(true);
 			simulation.createDeathExplodeEffect(this, this.explodesOnDeathBuffId);
@@ -3442,6 +3492,23 @@ public class CUnit extends CWidget {
 	public void kill(final CSimulation simulation) {
 		if (!isDead()) {
 			setLife(simulation, 0f);
+		}
+	}
+
+	private boolean dyingAsCreatedCorpse;
+
+	/**
+	 * The JASS native CreateCorpse: the new unit becomes a corpse without firing any death trigger. Warcraft III
+	 * counts no deaths for it (parity campaign undeadx02, whose map initialization lays out about 45 corpses with
+	 * CreateCorpse: no unit death events in retail).
+	 */
+	public void killAsCreatedCorpse(final CSimulation simulation) {
+		this.dyingAsCreatedCorpse = true;
+		try {
+			kill(simulation);
+		}
+		finally {
+			this.dyingAsCreatedCorpse = false;
 		}
 	}
 
@@ -4103,9 +4170,15 @@ public class CUnit extends CWidget {
 				// TODO this "attack behavior null" check was added for some weird Root edge
 				// case with NE, maybe
 				// refactor it later
+				// a rescuable player's units neither pick targets nor are picked (parity campaign undeadx07b: the
+				// rescuable Crypt Fiends stand next to enemy Nerubians, and retail has no deaths)
 				if (!this.game.getPlayer(this.source.getPlayerIndex()).hasAlliance(unit.getPlayerIndex(),
 						CAllianceType.PASSIVE) && !unit.isDead() && !unit.isInvulnerable()
-						&& !unit.isUnitType(CUnitTypeJass.SLEEPING)) {
+						&& !unit.isUnitType(CUnitTypeJass.SLEEPING)
+						&& (this.game.getPlayer(this.source.getPlayerIndex())
+								.getController() != com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl.RESCUABLE)
+						&& (this.game.getPlayer(unit.getPlayerIndex())
+								.getController() != com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl.RESCUABLE)) {
 					for (final CUnitAttack attack : this.source.getCurrentAttacks()) {
 						if (this.source.canReach(unit, this.source.acquisitionRange)
 								&& (!(this.disableMove || this.source.isMovementDisabled())
@@ -4871,6 +4944,14 @@ public class CUnit extends CWidget {
 		return this.lastStartedOrder;
 	}
 
+	/**
+	 * Changes the order that {@link #getCurrentOrder()} reports while the current behavior goes on, for orders
+	 * retail switches to on its own (a worker's resumeharvesting after a drop-off). Starts nothing.
+	 */
+	public void setReportedOrder(final COrder order) {
+		this.lastStartedOrder = order;
+	}
+
 	public CAbilityHero getHeroData() {
 		for (final CAbility ability : this.abilities) {
 			if (ability instanceof CAbilityHero) {
@@ -5007,6 +5088,9 @@ public class CUnit extends CWidget {
 		if (playUserUISounds) {
 			game.unitDropItemEvent(this, droppedItem);
 		}
+		// UnitRemoveItem, a drop order, death... all raise the drop events (parity suite triggers_and_events)
+		fireItemEvents(game, droppedItem, JassGameEventsWar3.EVENT_UNIT_DROP_ITEM,
+				JassGameEventsWar3.EVENT_PLAYER_UNIT_DROP_ITEM);
 	}
 
 	public boolean isInRegion(final CRegion region) {
@@ -5048,6 +5132,39 @@ public class CUnit extends CWidget {
 		this.structure = flag;
 	}
 
+	private boolean heroRemovalAccounted;
+
+	private boolean jassHandleRemoved;
+
+	/** The unit left the game for good (RemoveUnit, at the end of that tick): see RemovableJassHandle. */
+	public void markJassHandleRemoved() {
+		this.jassHandleRemoved = true;
+	}
+
+	@Override
+	public boolean isJassHandleRemoved() {
+		return this.jassHandleRemoved;
+	}
+
+	/**
+	 * Warcraft III keeps a hero removed alive in the player's heroes (and in GetPlayerTechCount); one removed dead
+	 * leaves both, at once (parity probe in Warcraft III 1.31, see CPlayer.heroRoster). Runs once, from RemoveUnit.
+	 */
+	public void accountHeroRemoval(final CSimulation simulation) {
+		if (this.heroRemovalAccounted || (getHeroData() == null) || isIllusion()) {
+			return;
+		}
+		this.heroRemovalAccounted = true;
+		if (isDead()) {
+			// it frees its hero limit; it keeps its place in CPlayer.heroRoster
+			simulation.getPlayer(this.playerIndex).removeTechtreeUnlocked(simulation, this.unitType.getTypeId());
+		}
+	}
+
+	public boolean isHeroRemovalAccounted() {
+		return this.heroRemovalAccounted;
+	}
+
 	public void onRemove(final CSimulation simulation) {
 		final CPlayer player = simulation.getPlayer(this.playerIndex);
 		final CAbilityCargoHold cargo = getCargoData();
@@ -5059,7 +5176,10 @@ public class CUnit extends CWidget {
 			setLife(simulation, 0);
 		}
 		else {
-			if (!isDead()) {
+			if (getHeroData() != null && !isIllusion()) {
+				accountHeroRemoval(simulation);
+			}
+			else if (!isDead()) {
 				if (this.constructing) {
 					player.removeTechtreeInProgress(this.unitType.getTypeId());
 				}
@@ -5605,15 +5725,30 @@ public class CUnit extends CWidget {
 
 	public void fireSpellEventsNoTarget(final CSimulation game, final JassGameEventsWar3 eventId,
 			final CAbility ability) {
+		fireSpellEventsNoTarget(game, eventId, ability, true);
+	}
+
+	/**
+	 * The FINISH/ENDCAST events of a unit- or point-target spell once its effect is over: Warcraft III no
+	 * longer reports a target unit then.
+	 */
+	public void fireSpellEventsTargetCleared(final CSimulation game, final JassGameEventsWar3 eventId,
+			final CAbility ability) {
+		fireSpellEventsNoTarget(game, eventId, ability, false);
+	}
+
+	private void fireSpellEventsNoTarget(final CSimulation game, final JassGameEventsWar3 eventId,
+			final CAbility ability, final boolean casterIsTarget) {
 		final List<CWidgetEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
 			for (final CWidgetEvent event : eventList) {
 				event.fire(this, CommonTriggerExecutionScope.unitSpellNoTargetScope(eventId, event.getTrigger(),
-						ability, this, ability.getAlias()));
+						ability, this, ability.getAlias(), casterIsTarget));
 			}
 		}
-		game.getPlayer(this.playerIndex).fireSpellEventsNoTarget(unitSpellEventToPlayerEvent(eventId), ability, this);
-		game.fireSpellEventsNoTarget(eventId, ability, this);
+		game.getPlayer(this.playerIndex).fireSpellEventsNoTarget(unitSpellEventToPlayerEvent(eventId), ability, this,
+				casterIsTarget);
+		game.fireSpellEventsNoTarget(eventId, ability, this, casterIsTarget);
 	}
 
 	public void fireSpellEventsPointTarget(final CSimulation game, final JassGameEventsWar3 eventId,
@@ -5720,6 +5855,65 @@ public class CUnit extends CWidget {
 			}
 		}
 		game.getPlayer(this.playerIndex).fireItemEvents(this, item, playerEvent);
+	}
+
+	private static final War3ID DEFEND = War3ID.fromString("Adef");
+
+	/**
+	 * A unit with Defend that dies is issued "undefend" as it dies and once more on the next tick (parity suite
+	 * triggers_and_events: two footmen killed raise four undefend orders).
+	 */
+	private void fireDefendOffOrderEvents(final CSimulation game) {
+		boolean hasDefend = false;
+		for (final CAbility ability : this.abilities) {
+			if (DEFEND.equals(ability.getAlias())) {
+				hasDefend = true;
+				break;
+			}
+		}
+		if (!hasDefend) {
+			return;
+		}
+		final COrderNoTarget undefend = new COrderNoTarget(0, OrderIds.undefend, false);
+		fireOrderEvents(game, undefend);
+		// the second one goes to the triggers registered when the unit died (retail: none for units killed
+		// before an order trigger existed)
+		final List<CWidgetEvent> unitEventList = getEventList(JassGameEventsWar3.EVENT_UNIT_ISSUED_ORDER);
+		final List<CWidgetEvent> unitEvents = unitEventList == null ? new ArrayList<CWidgetEvent>()
+				: new ArrayList<>(unitEventList);
+		final CPlayer owner = game.getPlayer(this.playerIndex);
+		final List<com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerEvent> playerEvents = owner
+				.snapshotOrderEvents();
+		if (unitEvents.isEmpty() && playerEvents.isEmpty()) {
+			return;
+		}
+		game.runNextTick(new Runnable() {
+			@Override
+			public void run() {
+				final List<CWidgetEvent> live = getEventList(JassGameEventsWar3.EVENT_UNIT_ISSUED_ORDER);
+				for (final CWidgetEvent event : unitEvents) {
+					if ((live != null) && live.contains(event)) {
+						event.fire(CUnit.this, CommonTriggerExecutionScope.unitOrderScope(
+								JassGameEventsWar3.EVENT_UNIT_ISSUED_ORDER, event.getTrigger(), CUnit.this,
+								OrderIds.undefend));
+					}
+				}
+				owner.fireOrderEvents(CUnit.this, undefend, playerEvents);
+			}
+		});
+	}
+
+	/**
+	 * A computer player takes charge of a new unit (or one it is given) with a stop order and by setting its
+	 * guard position, which scripts see as two issued orders (parity suite triggers_and_events).
+	 */
+	public void fireComputerGuardOrderEvents(final CSimulation game) {
+		final CPlayer owner = game.getPlayer(this.playerIndex);
+		if ((owner == null) || (owner.getController() != com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl.COMPUTER) || isBuilding() || isDead()) {
+			return;
+		}
+		fireOrderEvents(game, new COrderNoTarget(0, OrderIds.stop, false));
+		fireOrderEvents(game, new COrderNoTarget(0, OrderIds._recycleguardposition, false));
 	}
 
 	public void fireOrderEvents(final CSimulation game, final COrderNoTarget order) {

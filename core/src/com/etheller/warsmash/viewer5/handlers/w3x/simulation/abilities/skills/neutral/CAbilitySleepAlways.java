@@ -34,7 +34,8 @@ public final class CAbilitySleepAlways extends CAbilityPassiveSpellBase {
 	@Override
 	public void onTick(final CSimulation game, final CUnit unit) {
 		if (isDisabled() || unit.isPaused() || unit.isHidden() || (this.sleepOnce && this.hasSlept)
-				|| (!this.allowAnyPlayer && game.getPlayer(unit.getPlayerIndex()).getController() != CMapControl.NEUTRAL)) return;
+				|| (!this.allowAnyPlayer && game.getPlayer(unit.getPlayerIndex()).getController() != CMapControl.NEUTRAL
+						&& game.getPlayer(unit.getPlayerIndex()).getController() != CMapControl.CREEP)) return;
 		final int tick = game.getGameTurnTick();
 		if (unit.isUnitType(CUnitTypeJass.SLEEPING)
 				|| (unit.getCurrentBehavior() != null && unit.getCurrentBehavior().getBehaviorCategory() != CBehaviorCategory.IDLE)) {

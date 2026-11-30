@@ -88,9 +88,13 @@ public abstract class CAbstractRangedBehavior implements CRangedBehavior {
 				delta = -360 + delta;
 			}
 			final float absDelta = Math.abs(delta);
-
+			// the angle still to turn once this tick's turn is done: Warcraft III starts the cast (or attack) in
+			// the tick that brings the target into the facing window (parity suite spell_events: Holy Light begins
+			// one tick after the order for a paladin that had turned toward an enemy)
+			float remaining;
 			if ((absDelta <= 1.0) && (absDelta != 0)) {
 				this.unit.setFacing(goalAngle);
+				remaining = 0;
 			}
 			else {
 				float angleToAdd = Math.signum(delta) * (float) Math.toDegrees(turnRate);
@@ -99,8 +103,9 @@ public abstract class CAbstractRangedBehavior implements CRangedBehavior {
 				}
 				facing += angleToAdd;
 				this.unit.setFacing(facing);
+				remaining = Math.abs(delta - angleToAdd);
 			}
-			if (absDelta < propulsionWindow) {
+			if (remaining < propulsionWindow) {
 				this.wasWithinPropWindow = true;
 			}
 			else {

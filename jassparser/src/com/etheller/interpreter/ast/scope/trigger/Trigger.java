@@ -81,13 +81,18 @@ public class Trigger implements CHandle {
 		return this.enabled && evaluateConditions(globalScope, triggerScope);
 	}
 
+	/**
+	 * Warcraft III evaluates every condition of a trigger, even after one has failed, and the trigger passes
+	 * when they all pass (parity suite triggers_and_events: conditions with side effects all run).
+	 */
 	public boolean evaluateConditions(final GlobalScope globalScope, final TriggerExecutionScope triggerScope) {
-		for (final TriggerBooleanExpression condition : this.conditions) {
+		boolean result = true;
+		for (final TriggerBooleanExpression condition : new java.util.ArrayList<>(this.conditions)) {
 			if (!condition.evaluate(globalScope, triggerScope)) {
-				return false;
+				result = false;
 			}
 		}
-		return true;
+		return result;
 	}
 
 	public void execute(final GlobalScope globalScope, final TriggerExecutionScope triggerScope) {
@@ -96,10 +101,36 @@ public class Trigger implements CHandle {
 		}
 	}
 
-	/** warsmash-nx: an event's execution: its queued threads do not start if the trigger is disabled first. */
+	/**
+	 * An event's execution. Warcraft III runs the actions of a trigger whose event fired at once, inside
+	 * whatever raised the event, each until it ends or sleeps (a sleeping one carries on later): right after
+	 * UnitDamageTarget a damage trigger has already read GetEventDamage, right after KillUnit a death trigger has
+	 * already run (verified against retail 1.31 by the triggers_and_events parity micro-test).
+	 */
 	public void executeFromEvent(final GlobalScope globalScope, final TriggerExecutionScope triggerScope) {
-		if (this.enabled) {
-			execute(globalScope, triggerScope, false, true);
+		if (!this.enabled) {
+			return;
+		}
+		this.execCount++;
+		// an action may add actions to its own trigger: run the ones present when the event fired
+		final int actionCount = this.actions.size();
+		for (int i = 0; (i < actionCount) && (i < this.actions.size()); i++) {
+			final JassFunction action = this.actions.get(i);
+			try {
+				if (action instanceof JassThreadActionFunc) {
+					globalScope.runEventThreadNow(
+							globalScope.createThread(((JassThreadActionFunc) action).codeJassValue, triggerScope));
+				}
+				else {
+					action.call(Collections.emptyList(), globalScope, triggerScope);
+				}
+			}
+			catch (final JassException e) {
+				throw e;
+			}
+			catch (final Exception e) {
+				throw new JassException(globalScope, "Exception during Trigger action execute", e);
+			}
 		}
 	}
 

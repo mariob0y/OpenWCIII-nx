@@ -59,12 +59,25 @@ public class WarsmashConstants {
 	public static CRaceManager RACE_MANAGER;
 
 	public static String[] JASS_FILE_LIST = { "Scripts\\common.j", "Scripts\\Blizzard.j", "Scripts\\war3map.j" };
-	public static final float GAME_SPEED_TIME_FACTOR = 0.5f;
+	/**
+	 * Scales the build, repair and research times of the object data. Warcraft III uses them as they are: a
+	 * footman ('hfoo', 20 s) trains in 20 s of game time and a farm builds in 35 s (parity suite ai_and_economy);
+	 * upstream Warsmash had 0.5, which halved them all.
+	 */
+	public static final float GAME_SPEED_TIME_FACTOR = 1.0f;
 
 	public static final boolean SHOW_FPS = true;
 
+	/**
+	 * The player slot count the emulator is configured for; {@link #MAX_PLAYERS} is the current map's, which is
+	 * smaller for a map saved before Warcraft III 1.31's 24-player format (see
+	 * War3MapViewer.applyPlayerSlotLayout).
+	 */
+	public static int CONFIGURED_MAX_PLAYERS = 28;
+
 	public static void loadConstants(final GameObject emulatorConstants, final DataTable warsmashIni) {
 		MAX_PLAYERS = emulatorConstants.getFieldValue("MaxPlayers");
+		CONFIGURED_MAX_PLAYERS = MAX_PLAYERS;
 		GAME_VERSION = emulatorConstants.getFieldValue("GameVersion");
 		CATCH_CURSOR = emulatorConstants.getFieldValue("CatchCursor") == 1;
 		if (emulatorConstants.getField("FullScreenMenuBackdrop") != null) {

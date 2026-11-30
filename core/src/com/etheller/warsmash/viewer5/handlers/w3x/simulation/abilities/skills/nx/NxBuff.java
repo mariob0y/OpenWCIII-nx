@@ -108,6 +108,46 @@ public class NxBuff extends CBuffTimed {
 		return this;
 	}
 
+	/**
+	 * warsmash-nx: OpenWCIII's dispels (Wand of Negation, Dispel Magic, Abolish Magic, Purge...) remove only buffs
+	 * that say they are dispellable, and Abolish Magic / Purge only those of the right polarity. An NxBuff said
+	 * neither, so after the merge no dispel touched the campaign spells' and items' buffs (the Vampiric Potion
+	 * buff survived Wand of Negation). Every NxBuff was dispellable before the merge (NxBuff.dispel).
+	 */
+	@Override
+	public boolean isDispellable() {
+		return true;
+	}
+
+	/** From what the buff does: a stat bonus is beneficial (Berserk too), then anything hindering is harmful. */
+	@Override
+	public DispelPolarity getDispelPolarity() {
+		boolean harmful = (this.damagePerSecond > 0) || (this.missChance > 0) || (this.damageTakenFactor > 1f);
+		boolean beneficial = (this.damageTakenFactor < 1f) || (this.auraDamagePerSecond > 0);
+		for (final NonStackingStatBuff stat : this.stats) {
+			if (stat.getValue() > 0) {
+				return DispelPolarity.BENEFICIAL;
+			}
+			harmful = true;
+		}
+		for (final StateModBuff state : this.states) {
+			switch (state.getBuffType()) {
+			case INVULNERABLE:
+			case INVISIBLE:
+			case MAGIC_IMMUNE:
+				beneficial = true;
+				break;
+			default:
+				harmful = true;
+				break;
+			}
+		}
+		if (harmful) {
+			return DispelPolarity.HARMFUL;
+		}
+		return beneficial ? DispelPolarity.BENEFICIAL : DispelPolarity.UNCLASSIFIED;
+	}
+
 	/** Hex/Polymorph: show the unit with this unit type's art while the buff lasts (NxHex). */
 	public NxBuff morph(final War3ID form) {
 		this.morph = form;

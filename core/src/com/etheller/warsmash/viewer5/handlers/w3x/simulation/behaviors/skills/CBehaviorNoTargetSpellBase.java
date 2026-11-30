@@ -16,16 +16,19 @@ public class CBehaviorNoTargetSpellBase implements CBehavior {
 	private int castStartTick = 0;
 	private boolean doneEffect = false;
 	private boolean channeling = true;
+	private final CSpellCastEvents spellEvents;
 
 	public CBehaviorNoTargetSpellBase(final CUnit unit, final CAbilitySpellBase ability) {
 		this.unit = unit;
 		this.ability = ability;
+		this.spellEvents = new CSpellCastEvents(unit, ability);
 	}
 
 	public CBehaviorNoTargetSpellBase reset() {
 		this.castStartTick = 0;
 		this.doneEffect = false;
 		this.channeling = true;
+		this.spellEvents.reset(null);
 		return this;
 	}
 
@@ -34,17 +37,25 @@ public class CBehaviorNoTargetSpellBase implements CBehavior {
 		this.unit.getUnitAnimationListener().playAnimation(false, this.ability.getCastingPrimaryTag(),
 				this.ability.getCastingSecondaryTags(), 1.0f, true);
 		if (this.castStartTick == 0) {
+			if (!this.spellEvents.isStarted()) {
+				final CBehavior replaced = this.spellEvents.begin(simulation);
+				if (replaced != null) {
+					return replaced;
+				}
+			}
 			this.castStartTick = simulation.getGameTurnTick();
 		}
 		final int ticksSinceCast = simulation.getGameTurnTick() - this.castStartTick;
-		final int castPointTicks = (int) (this.unit.getUnitType().getCastPoint()
-				/ WarsmashConstants.SIMULATION_STEP_TIME);
-		final int backswingTicks = (int) (this.unit.getUnitType().getCastBackswingPoint()
-				/ WarsmashConstants.SIMULATION_STEP_TIME);
+		final int castPointTicks = CSpellCastEvents.ticks(this.unit.getUnitType().getCastPoint());
+		final int backswingTicks = CSpellCastEvents.ticks(this.unit.getUnitType().getCastBackswingPoint());
 		if ((ticksSinceCast >= castPointTicks) || (ticksSinceCast >= backswingTicks)) {
 			boolean wasEffectDone = this.doneEffect;
 			boolean wasChanneling = this.channeling;
 			if (!wasEffectDone) {
+				final CBehavior replaced = this.spellEvents.effect(simulation);
+				if (replaced != null) {
+					return replaced;
+				}
 				this.doneEffect = true;
 				if (!this.unit.chargeManaForSpell(simulation, this.ability.getManaCost())) {
 					simulation.getCommandErrorListener().showInterfaceError(this.unit.getPlayerIndex(), CommandStringErrorKeys.NOT_ENOUGH_MANA);
@@ -56,6 +67,7 @@ public class CBehaviorNoTargetSpellBase implements CBehavior {
 					CAbilityInventory.useItemCharge(simulation, this.unit, this.ability.getItem());
 				}
 				this.channeling = this.ability.doEffect(simulation, this.unit, null);
+				this.spellEvents.effectApplied(this.channeling);
 				if (this.channeling) {
 					simulation.unitLoopSoundEffectEvent(this.unit, this.ability.getAlias());
 				} else {
@@ -68,7 +80,9 @@ public class CBehaviorNoTargetSpellBase implements CBehavior {
 				simulation.unitStopSoundEffectEvent(this.unit, this.ability.getAlias());
 			}
 		}
-		if ((ticksSinceCast >= backswingTicks) && !this.channeling) {
+		// the caster is busy for the backswing after the cast point, as in Warcraft III
+		if (this.doneEffect && (ticksSinceCast >= (castPointTicks + backswingTicks)) && !this.channeling) {
+			this.spellEvents.completed(simulation);
 			return this.unit.pollNextOrderBehavior(simulation);
 		}
 		return this;
@@ -85,6 +99,7 @@ public class CBehaviorNoTargetSpellBase implements CBehavior {
 			this.ability.doChannelEnd(game, this.unit, null, interrupted);
 			game.unitStopSoundEffectEvent(this.unit, this.ability.getAlias());
 		}
+		this.spellEvents.interrupted(game);
 	}
 
 	@Override

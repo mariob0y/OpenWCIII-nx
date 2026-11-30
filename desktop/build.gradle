@@ -6,6 +6,11 @@ sourceCompatibility = 1.17
 
 sourceSets.main.java.srcDirs = [ "src/" ]
 
+// src/ carries patched copies of LibGDX backend classes (e.g. LwjglApplication.mute). An incremental
+// recompile triggered by a core change resolves those classes from the LibGDX jar instead and fails, so
+// always compile the desktop sources as a whole.
+compileJava.options.incremental = false
+
 project.ext.mainClassName = "com.etheller.warsmash.desktop.DesktopLauncher"
 project.ext.assetsDir = new File("../core/assets");
 
@@ -130,6 +135,33 @@ task campaignSoakAudit(dependsOn: classes, type: JavaExec) {
     workingDir = project.rootDir
     maxHeapSize = "3072m"
     args cmdargs.split()
+}
+
+task differentialParityTest(dependsOn: classes, type: JavaExec) {
+    description = "Runs Layer 1 differential parity micro-tests comparing OpenWCIII directly against retail Warcraft III 1.31.1."
+    mainClass = "com.etheller.warsmash.desktop.tools.parity.DifferentialParityRunner"
+    classpath = sourceSets.main.runtimeClasspath
+    workingDir = project.rootDir
+    def extraArgs = cmdargs.trim().isEmpty() ? [] : cmdargs.trim().split('\\s+').toList()
+    args(['--suite', 'micro'] + extraArgs)
+}
+
+task campaignDifferentialPilot(dependsOn: classes, type: JavaExec) {
+    description = "Runs Layer 2 non-destructive instrumented campaign differential comparison against retail Warcraft III 1.31.1."
+    mainClass = "com.etheller.warsmash.desktop.tools.parity.DifferentialParityRunner"
+    classpath = sourceSets.main.runtimeClasspath
+    workingDir = project.rootDir
+    def extraArgs = cmdargs.trim().isEmpty() ? [] : cmdargs.trim().split('\\s+').toList()
+    args(['--suite', 'campaign'] + extraArgs)
+}
+
+task parityScorecard(dependsOn: classes, type: JavaExec) {
+    description = "Computes objective Test Coverage %, Observed Parity %, Proven Lower-Bound Parity %, and top untested campaign natives."
+    mainClass = "com.etheller.warsmash.desktop.tools.parity.ParityScorecardGenerator"
+    classpath = sourceSets.main.runtimeClasspath
+    workingDir = project.rootDir
+    def extraArgs = cmdargs.trim().isEmpty() ? [] : cmdargs.trim().split('\\s+').toList()
+    args(extraArgs)
 }
 
 task runViewer(dependsOn: classes, type: JavaExec) {

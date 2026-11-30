@@ -93,9 +93,13 @@ public final class CAbilityPolymorph extends CAbilityTargetSpellBase {
 		}
 	}
 
+	private static boolean isNeutralController(final CMapControl control) {
+		return (control == CMapControl.NEUTRAL) || (control == CMapControl.CREEP);
+	}
+
 	private boolean canTransform(final CSimulation game, final CUnit unit) {
 		return !unit.isBuilding() && !unit.hasMorphImmunity() && !unit.isUnitType(CUnitTypeJass.SUMMONED)
-				&& (this.hex || !unit.isHero() && (game.getPlayer(unit.getPlayerIndex()).getController() != CMapControl.NEUTRAL
+				&& (this.hex || !unit.isHero() && (!isNeutralController(game.getPlayer(unit.getPlayerIndex()).getController())
 						|| this.speedOrCreepLimit <= 0 || unit.getUnitType().getLevel() <= this.speedOrCreepLimit));
 	}
 

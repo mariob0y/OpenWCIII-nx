@@ -19,6 +19,13 @@ public class CFogModifierJassMulti implements CFogModifierJass {
 	}
 
 	@Override
+	public void applyNow(CSimulation game) {
+		for (final CFogModifierJass modifier : this.modifiers) {
+			modifier.applyNow(game);
+		}
+	}
+
+	@Override
 	public void destroy(CSimulation game) {
 		for (final CFogModifierJass modifier : this.modifiers) {
 			modifier.destroy(game);

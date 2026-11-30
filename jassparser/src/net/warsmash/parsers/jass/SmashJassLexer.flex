@@ -236,7 +236,7 @@ MULTILINE_COMMENT = ("/*"(("*"[^"/"])|[^"*"])*?"*/")
 	yylval = RawcodeUtils.toInt(parsedString);
 	return SmashJassParser.Lexer.RAWCODE; }
 {REAL} {
-	yylval = Double.parseDouble(yytext());
+	yylval = (double) com.etheller.interpreter.ast.value.RealJassValue.parseDecimal(yytext());
 	return SmashJassParser.Lexer.REAL; }
 {NULL} { return SmashJassParser.Lexer.NULL; }
 {TRUE} { return SmashJassParser.Lexer.TRUE; }

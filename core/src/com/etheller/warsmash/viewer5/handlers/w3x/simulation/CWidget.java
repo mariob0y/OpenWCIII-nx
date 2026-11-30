@@ -127,7 +127,7 @@ public abstract class CWidget extends CExtensibleHandleAbstract implements Abili
 	private List<CWidgetEvent> getOrCreateEventList(final JassGameEventsWar3 eventType) {
 		List<CWidgetEvent> playerEvents = this.eventTypeToEvents.get(eventType);
 		if (playerEvents == null) {
-			playerEvents = new ArrayList<>();
+			playerEvents = new com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.EventRegistrationList<>();
 			this.eventTypeToEvents.put(eventType, playerEvents);
 		}
 		return playerEvents;
